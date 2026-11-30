@@ -1,0 +1,20 @@
+# Dependencias y compilaciones web
+node_modules/
+dist/
+.env
+.env.local
+
+# Archivos locales de Android (cambian por equipo)
+android/.gradle/
+android/local.properties
+android/app/build/
+android/build/
+
+# Archivos locales de iOS
+ios/App/Pods/
+ios/App/App.xcworkspace/xcuserdata/
+ios/DerivedData/
+
+# Sistema operativo
+.DS_Store
+Thumbs.db
