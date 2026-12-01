@@ -54,8 +54,8 @@ function getFilteredPool(state) {
   const myMeta = getStatusMeta(myStatus);
   const calmNeeded = partnerMeta.calmPriority || myMeta.calmPriority;
 
-  // Usar planes reales desde Supabase (`roulette_plans`); fallback a mock solo si no está configurado
-  const sourcePlans = state.roulette.plansLoaded
+  // Con Supabase configurado usamos estrictamente los planes reales de `roulette_plans` (cero mocks)
+  const sourcePlans = state.sync.configured
     ? state.roulette.plans.filter((p) => p.modality === modality)
     : (PLAN_POOLS[modality] ?? PLAN_POOLS.distancia).map((p) => ({
         id: p.id,

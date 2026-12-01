@@ -164,17 +164,17 @@ export async function fetchCoupleProfiles() {
 }
 
 /**
- * Actualiza el estado y `silent_mode` del usuario actual en `profiles`.
+ * Actualiza el estado del usuario actual en `profiles`.
+ * Nota: `silent_mode` es una columna generada (GENERATED ALWAYS) en Postgres y no se envía.
  * Usa `.update()` primero para no sobrescribir `display_name`, y hace `.upsert()`
  * como respaldo si la fila aún no existiera.
  */
-export async function updateProfileStatus({ userId, displayName, status, silentMode }) {
+export async function updateProfileStatus({ userId, displayName, status }) {
   if (!supabase || !userId) return { data: null, error: null };
 
   const nowIso = new Date().toISOString();
   const updatePayload = {
     status,
-    silent_mode: Boolean(silentMode),
     updated_at: nowIso,
   };
 
@@ -356,7 +356,14 @@ export async function fetchLatestBoardItem() {
  * Inserta una nota o dibujo en `board_items`.
  */
 export async function insertBoardItem({ authorId, type, content }) {
-  if (!supabase || !coupleId || !authorId) return { data: null, error: null };
+  if (!supabase || !coupleId || !authorId) {
+    console.error('[supabase] insertBoardItem omitido por configuración incompleta:', {
+      hasSupabase: Boolean(supabase),
+      coupleId,
+      authorId,
+    });
+    return { data: null, error: new Error('Missing supabase/coupleId/authorId') };
+  }
 
   const { data, error } = await supabase
     .from('board_items')
@@ -381,7 +388,10 @@ export async function insertBoardItem({ authorId, type, content }) {
  * Obtiene los planes guardados en `roulette_plans` para la pareja.
  */
 export async function fetchRoulettePlans() {
-  if (!supabase || !coupleId) return { data: null, error: null };
+  if (!supabase || !coupleId) {
+    console.error('[supabase] fetchRoulettePlans omitido por falta de coupleId:', { coupleId });
+    return { data: null, error: null };
+  }
 
   const { data, error } = await supabase
     .from('roulette_plans')
@@ -401,7 +411,10 @@ export async function fetchRoulettePlans() {
  * Inserta un nuevo plan en `roulette_plans`.
  */
 export async function insertRoulettePlan({ title, modality, moodTags = [] }) {
-  if (!supabase || !coupleId) return { data: null, error: null };
+  if (!supabase || !coupleId) {
+    console.error('[supabase] insertRoulettePlan omitido por falta de coupleId:', { coupleId });
+    return { data: null, error: new Error('Missing supabase/coupleId') };
+  }
 
   const { data, error } = await supabase
     .from('roulette_plans')
@@ -424,8 +437,10 @@ export async function insertRoulettePlan({ title, modality, moodTags = [] }) {
 }
 
 /**
- * Suscribe un canal Realtime a `profiles`, `miss_you_daily`, `board_items` y `roulette_plans`.
- * Devuelve una función de limpieza para cerrar el canal.
+ * Suscribe canales Realtime dedicados por tabla (`profiles`, `miss_you_daily`,
+ * `board_items` y `roulette_plans`) para garantizar la entrega fiable de eventos
+ * con filtro `couple_id` en Supabase Realtime.
+ * Devuelve una función de limpieza para cerrar todos los canales.
  */
 export function subscribeToCoupleRealtime({
   onProfileChange,
@@ -439,16 +454,18 @@ export function subscribeToCoupleRealtime({
     return () => {};
   }
 
-  const channelName = `minmin-couple-${coupleId}-${Date.now()}`;
-  const channel = supabase
-    .channel(channelName)
+  const suffix = `${coupleId}-${Date.now()}`;
+  const filter = `couple_id=eq.${coupleId}`;
+
+  const profilesChannel = supabase
+    .channel(`minmin-profiles-${suffix}`)
     .on(
       'postgres_changes',
       {
         event: '*',
         schema: 'public',
         table: 'profiles',
-        filter: `couple_id=eq.${coupleId}`,
+        filter,
       },
       (payload) => {
         if (payload.new) {
@@ -456,49 +473,10 @@ export function subscribeToCoupleRealtime({
         }
       }
     )
-    .on(
-      'postgres_changes',
-      {
-        event: '*',
-        schema: 'public',
-        table: 'miss_you_daily',
-        filter: `couple_id=eq.${coupleId}`,
-      },
-      (payload) => {
-        if (payload.new) {
-          onMissYouChange?.(normalizeMissYouRow(payload.new), payload.eventType);
-        }
+    .subscribe((status, err) => {
+      if (err) {
+        console.error('[Realtime profiles] Error:', err);
       }
-    )
-    .on(
-      'postgres_changes',
-      {
-        event: 'INSERT',
-        schema: 'public',
-        table: 'board_items',
-        filter: `couple_id=eq.${coupleId}`,
-      },
-      (payload) => {
-        if (payload.new) {
-          onBoardInsert?.(payload.new);
-        }
-      }
-    )
-    .on(
-      'postgres_changes',
-      {
-        event: 'INSERT',
-        schema: 'public',
-        table: 'roulette_plans',
-        filter: `couple_id=eq.${coupleId}`,
-      },
-      (payload) => {
-        if (payload.new) {
-          onRoulettePlanInsert?.(payload.new);
-        }
-      }
-    )
-    .subscribe((status) => {
       if (status === 'SUBSCRIBED') {
         onStatusChange?.('synced');
       } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
@@ -506,7 +484,71 @@ export function subscribeToCoupleRealtime({
       }
     });
 
+  const missYouChannel = supabase
+    .channel(`minmin-miss-you-${suffix}`)
+    .on(
+      'postgres_changes',
+      {
+        event: '*',
+        schema: 'public',
+        table: 'miss_you_daily',
+        filter,
+      },
+      (payload) => {
+        if (payload.new) {
+          onMissYouChange?.(normalizeMissYouRow(payload.new), payload.eventType);
+        }
+      }
+    )
+    .subscribe((status, err) => {
+      if (err) console.error('[Realtime miss_you_daily] Error:', err);
+    });
+
+  const boardChannel = supabase
+    .channel(`minmin-board-${suffix}`)
+    .on(
+      'postgres_changes',
+      {
+        event: 'INSERT',
+        schema: 'public',
+        table: 'board_items',
+        filter,
+      },
+      (payload) => {
+        if (payload.new) {
+          onBoardInsert?.(payload.new);
+        }
+      }
+    )
+    .subscribe((status, err) => {
+      if (err) console.error('[Realtime board_items] Error:', err);
+    });
+
+  const rouletteChannel = supabase
+    .channel(`minmin-roulette-${suffix}`)
+    .on(
+      'postgres_changes',
+      {
+        event: 'INSERT',
+        schema: 'public',
+        table: 'roulette_plans',
+        filter,
+      },
+      (payload) => {
+        if (payload.new) {
+          onRoulettePlanInsert?.(payload.new);
+        }
+      }
+    )
+    .subscribe((status, err) => {
+      if (err) console.error('[Realtime roulette_plans] Error:', err);
+    });
+
+  const channels = [profilesChannel, missYouChannel, boardChannel, rouletteChannel];
+
   return () => {
-    supabase.removeChannel(channel);
+    for (const ch of channels) {
+      supabase.removeChannel(ch);
+    }
   };
 }

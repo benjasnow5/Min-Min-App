@@ -1158,13 +1158,16 @@ export function setMyStatus(statusId) {
 
   emitAppState();
 
-  // 2. Sincronización en segundo plano hacia Supabase (`profiles` via upsert)
+  // 2. Sincronización en segundo plano hacia Supabase (`profiles`)
   if (isSupabaseConfigured && appState.device.myId) {
     updateProfileStatus({
       userId: appState.device.myId,
       displayName: appState.me.name,
       status: statusId,
-      silentMode: meta.silent,
+    }).then(({ error }) => {
+      if (error) {
+        console.error('[store] No se pudo guardar tu estado en profiles:', error);
+      }
     });
   }
 }
@@ -1302,6 +1305,10 @@ export function saveBoardNote(noteText) {
       authorId: appState.device.myId,
       type: 'note',
       content: cleanText,
+    }).then(({ error }) => {
+      if (error) {
+        console.error('[store] Error guardando nota en board_items:', error);
+      }
     });
   }
 }
@@ -1329,6 +1336,10 @@ export function saveBoardDrawing(dataUrl) {
       authorId: appState.device.myId,
       type: 'drawing',
       content: dataUrl,
+    }).then(({ error }) => {
+      if (error) {
+        console.error('[store] Error guardando dibujo en board_items:', error);
+      }
     });
   }
 }

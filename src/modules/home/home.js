@@ -79,6 +79,23 @@ function renderConditionalBanner(state, partnerStatus) {
     `;
   }
 
+  if (partnerStatus.id === 'mal_humor') {
+    return `
+      <section
+        class="context-banner context-banner--silent"
+        style="--banner-accent: ${partnerStatus.token}; --banner-soft: ${partnerStatus.softToken};"
+        aria-live="polite"
+      >
+        <div class="context-banner__silent-row">
+          <span class="context-banner__dot" aria-hidden="true"></span>
+          <p class="context-banner__silent-text">
+            ${escapeHtml(state.partner.name)} está de mal humor · Priorizando planes tranquilos en la ruleta
+          </p>
+        </div>
+      </section>
+    `;
+  }
+
   return '';
 }
 
@@ -132,7 +149,10 @@ export function renderHome(state) {
       : 'A distancia o presencial · con IA';
 
   return `
-    <div class="home-shell">
+    <div
+      class="home-shell home-shell--mood-${partnerStatus.id}"
+      style="--mood-color: ${partnerStatus.token}; --mood-soft: ${partnerStatus.softToken};"
+    >
       <!-- 1. Header -->
       <header class="home-header">
         <div class="partner-identity">
@@ -165,11 +185,11 @@ export function renderHome(state) {
           type="button"
           class="my-status-pill"
           data-action="open-status-sheet"
-          style="--my-status: ${myStatus.token};"
+          style="--my-status: ${myStatus.token}; --my-status-soft: ${myStatus.softToken};"
           aria-label="Cambiar mi estado actual (${escapeHtml(myStatus.label)})"
         >
           <span class="my-status-pill__dot" aria-hidden="true"></span>
-          <span class="my-status-pill__text">Mi estado</span>
+          <span class="my-status-pill__text">${escapeHtml(myStatus.shortLabel)}</span>
           ${ICONS.chevronDown}
         </button>
       </header>
