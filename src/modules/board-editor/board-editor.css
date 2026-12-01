@@ -1,0 +1,175 @@
+/*
+ * Modal Fullscreen — Editor de Pizarrón (Dibujo + Nota)
+ */
+
+.board-modal {
+  padding-left: var(--space-5);
+  padding-right: var(--space-5);
+  gap: var(--space-4);
+}
+
+.board-modal__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.board-modal__title {
+  font-family: var(--font-display);
+  font-size: var(--text-xl);
+  font-weight: var(--weight-bold);
+  letter-spacing: var(--tracking-tight);
+}
+
+.board-canvas-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 280px;
+  border-radius: var(--radius-xl);
+  background-color: var(--bg-surface);
+  border: var(--border-width) solid var(--border-subtle);
+  overflow: hidden;
+}
+
+.board-canvas {
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: crosshair;
+}
+
+.board-canvas__placeholder {
+  position: absolute;
+  inset: var(--space-0);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+  pointer-events: none;
+}
+
+.board-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--radius-lg);
+  background-color: var(--bg-surface);
+  border: var(--border-width) solid var(--border-subtle);
+}
+
+.board-toolbar__group {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.ink-swatch {
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-full);
+  background-color: var(--swatch-color);
+  border: 2px solid transparent;
+  transition: transform var(--duration-fast) var(--ease-out);
+}
+
+.ink-swatch.is-active {
+  border-color: var(--bg-canvas);
+  box-shadow: 0 0 0 2px var(--text-primary);
+  transform: scale(1.08);
+}
+
+.brush-btn {
+  width: 38px;
+  height: 38px;
+  border-radius: var(--radius-full);
+  background-color: var(--bg-surface-elevated);
+  border: var(--border-width) solid var(--border-subtle);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.brush-btn.is-active {
+  border-color: var(--accent-primary);
+  background-color: var(--accent-soft);
+}
+
+.brush-btn__dot {
+  border-radius: var(--radius-full);
+  background-color: var(--text-primary);
+}
+
+.brush-btn__dot--thin {
+  width: 6px;
+  height: 6px;
+}
+
+.brush-btn__dot--thick {
+  width: 12px;
+  height: 12px;
+}
+
+/* Note Mode */
+.board-note-wrap {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.postit-card {
+  background-color: var(--bg-surface);
+  border: var(--border-width) solid var(--border-subtle);
+  border-left: 4px solid var(--accent-primary);
+  border-radius: var(--radius-xl);
+  padding: var(--space-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-height: 260px;
+}
+
+.postit-card__label {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  text-transform: uppercase;
+  letter-spacing: var(--tracking-wide);
+  color: var(--text-secondary);
+}
+
+.postit-card__textarea {
+  flex: 1;
+  width: 100%;
+  background: transparent;
+  border: var(--space-0);
+  resize: none;
+  font-family: var(--font-display);
+  font-size: var(--text-lg);
+  font-weight: var(--weight-medium);
+  line-height: var(--leading-snug);
+  color: var(--text-primary);
+}
+
+.postit-card__textarea::placeholder {
+  color: var(--text-secondary);
+}
+
+.postit-card__footer {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.postit-card__counter {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.board-submit-btn {
+  width: 100%;
+}

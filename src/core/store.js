@@ -1,7 +1,27 @@
 import { Preferences } from '@capacitor/preferences';
+import {
+  SUPABASE_ENV,
+  fetchCoupleProfiles,
+  fetchLatestBoardItem,
+  fetchMissYouDailyRows,
+  fetchRoulettePlans,
+  getCurrentMonthMeta,
+  getLogicalDayKey,
+  getUrlRoleOverride,
+  insertBoardItem,
+  insertRoulettePlan,
+  isSupabaseConfigured,
+  resetQueuedSilentCount,
+  resolveIdentityIds,
+  subscribeToCoupleRealtime,
+  updateProfileStatus,
+  upsertMissYouDaily,
+} from './supabase.js';
 
 export const STORAGE_KEYS = Object.freeze({
   PARTNER_WIDGET_SNAPSHOT: 'partner_widget_snapshot',
+  DEVICE_ROLE: 'minmin_device_role',
+  APP_DRAFT_STATE: 'minmin_draft_state_v1',
 });
 
 /**
@@ -10,12 +30,345 @@ export const STORAGE_KEYS = Object.freeze({
  */
 export const DEFAULT_WIDGET_SNAPSHOT = Object.freeze({
   partner_status: 'alegre',
-  miss_you_count: 0,
-  miss_you_level: 0,
+  miss_you_count: 5,
+  miss_you_level: 2,
   last_board_type: 'note',
   last_updated: null,
 });
 
+/**
+ * Catálogo de los 6 estados oficiales de Min-Min.
+ */
+export const STATUS_CATALOG = Object.freeze([
+  {
+    id: 'alegre',
+    label: 'Alegre',
+    shortLabel: 'Alegre',
+    token: 'var(--status-alegre)',
+    softToken: 'var(--status-alegre-soft)',
+    silent: false,
+    needsSupport: false,
+    calmPriority: false,
+    helper: 'Alertas y toques en tiempo real',
+  },
+  {
+    id: 'triste',
+    label: 'Triste',
+    shortLabel: 'Triste',
+    token: 'var(--status-triste)',
+    softToken: 'var(--status-triste-soft)',
+    silent: false,
+    needsSupport: true,
+    calmPriority: true,
+    helper: 'Avisa a tu pareja para mandarte apoyo',
+  },
+  {
+    id: 'necesito_carino',
+    label: 'Necesito cariño',
+    shortLabel: 'Cariño',
+    token: 'var(--status-carino)',
+    softToken: 'var(--status-carino-soft)',
+    silent: false,
+    needsSupport: true,
+    calmPriority: true,
+    helper: 'Prioridad visual en el Home de tu pareja',
+  },
+  {
+    id: 'ocupado',
+    label: 'Ocupado',
+    shortLabel: 'Ocupado',
+    token: 'var(--status-ocupado)',
+    softToken: 'var(--status-ocupado-soft)',
+    silent: true,
+    needsSupport: false,
+    calmPriority: false,
+    helper: 'Silencia alertas y acumula toques',
+  },
+  {
+    id: 'concentrado',
+    label: 'Concentrado',
+    shortLabel: 'Concentrado',
+    token: 'var(--status-concentrado)',
+    softToken: 'var(--status-concentrado-soft)',
+    silent: true,
+    needsSupport: false,
+    calmPriority: false,
+    helper: 'Silencia alertas y acumula toques',
+  },
+  {
+    id: 'mal_humor',
+    label: 'De mal humor',
+    shortLabel: 'Mal humor',
+    token: 'var(--status-malhumor)',
+    softToken: 'var(--status-malhumor-soft)',
+    silent: false,
+    needsSupport: false,
+    calmPriority: true,
+    helper: 'Avisa contexto y prioriza planes tranquilos',
+  },
+]);
+
+export const STATUS_MAP = Object.freeze(
+  Object.fromEntries(STATUS_CATALOG.map((item) => [item.id, item]))
+);
+
+/**
+ * Niveles oficiales del termómetro diario "Te extraño".
+ */
+export const MISS_YOU_LEVELS = Object.freeze([
+  {
+    level: 0,
+    min: 0,
+    max: 0,
+    title: 'Reposo',
+    subtitle: 'Toca para mandar tu primer pulso del día',
+    color: 'var(--text-secondary)',
+    softColor: 'var(--bg-surface-elevated)',
+    glow: 'none',
+  },
+  {
+    level: 1,
+    min: 1,
+    max: 3,
+    title: 'Pensando en ti',
+    subtitle: 'Un recordatorio suave de presencia',
+    color: 'var(--level-1)',
+    softColor: 'var(--level-1-soft)',
+    glow: 'var(--glow-level-1)',
+  },
+  {
+    level: 2,
+    min: 4,
+    max: 8,
+    title: 'Te extraño bastante',
+    subtitle: 'El pulso sube y tu tarjeta cambia de tono',
+    color: 'var(--level-2)',
+    softColor: 'var(--level-2-soft)',
+    glow: 'var(--glow-level-2)',
+  },
+  {
+    level: 3,
+    min: 9,
+    max: 15,
+    title: 'Urgencia de abrazo',
+    subtitle: 'Doble pulso háptico activado',
+    color: 'var(--level-3)',
+    softColor: 'var(--level-3-soft)',
+    glow: 'var(--glow-level-3)',
+  },
+  {
+    level: 4,
+    min: 16,
+    max: Infinity,
+    title: 'Nivel crítico',
+    subtitle: 'Pulso máximo · Se nota al abrir la app',
+    color: 'var(--level-4)',
+    softColor: 'var(--level-4-soft)',
+    glow: 'var(--glow-level-4)',
+  },
+]);
+
+export function getMissYouLevel(count) {
+  if (count <= 0) return 0;
+  if (count <= 3) return 1;
+  if (count <= 8) return 2;
+  if (count <= 15) return 3;
+  return 4;
+}
+
+export function getLevelMeta(level) {
+  return MISS_YOU_LEVELS[level] ?? MISS_YOU_LEVELS[0];
+}
+
+export function getStatusMeta(statusId) {
+  return STATUS_MAP[statusId] ?? STATUS_MAP.alegre;
+}
+
+function getInitials(name, fallback = 'M') {
+  const clean = String(name || '').trim();
+  if (!clean) return fallback;
+  return clean.charAt(0).toUpperCase();
+}
+
+export function formatRelativeTime(isoString) {
+  if (!isoString) return 'sin registro';
+  const date = new Date(isoString);
+  if (Number.isNaN(date.getTime())) return 'ahora';
+
+  const diffMs = Date.now() - date.getTime();
+  const diffSec = Math.floor(diffMs / 1000);
+  if (diffSec < 45) return 'ahora';
+
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `hace ${diffMin} min`;
+
+  const diffHours = Math.floor(diffMin / 60);
+  if (diffHours < 24) return `hace ${diffHours} h`;
+
+  const diffDays = Math.floor(diffHours / 24);
+  if (diffDays === 1) return 'ayer';
+
+  const shortMonths = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+  const hh = String(date.getHours()).padStart(2, '0');
+  const mm = String(date.getMinutes()).padStart(2, '0');
+  return `${date.getDate()} ${shortMonths[date.getMonth()]} · ${hh}:${mm}`;
+}
+
+/**
+ * Construye el calendario del mes lógico actual a partir de filas reales de `miss_you_daily`.
+ */
+function buildMonthHeatmap(rows = [], fallbackTodayCount = 0) {
+  const meta = getCurrentMonthMeta();
+  const countsByDay = new Map();
+
+  for (const row of rows) {
+    if (!row?.dayDate) continue;
+    const parts = String(row.dayDate).split('-');
+    if (parts.length !== 3) continue;
+    const rowYear = Number(parts[0]);
+    const rowMonth = Number(parts[1]) - 1;
+    const rowDay = Number(parts[2]);
+    if (rowYear !== meta.year || rowMonth !== meta.monthIndex) continue;
+
+    const prev = countsByDay.get(rowDay) ?? 0;
+    countsByDay.set(rowDay, Math.max(prev, Number(row.count ?? 0) || 0));
+  }
+
+  if (!countsByDay.has(meta.todayDay) && fallbackTodayCount > 0) {
+    countsByDay.set(meta.todayDay, fallbackTodayCount);
+  }
+
+  const days = [];
+  for (let day = 1; day <= meta.daysInMonth; day += 1) {
+    const count = countsByDay.get(day) ?? 0;
+    days.push({
+      day,
+      count,
+      level: getMissYouLevel(count),
+    });
+  }
+
+  return {
+    days,
+    monthLabel: meta.monthLabel,
+    todayDay: meta.todayDay,
+    firstWeekdayOffset: meta.firstWeekdayOffset,
+  };
+}
+
+function updateTodayHeatmapCell(heatmap, todayDay, count) {
+  const level = getMissYouLevel(count);
+  return heatmap.map((cell) => (cell.day === todayDay ? { ...cell, count, level } : cell));
+}
+
+function normalizePlanRow(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    title: row.title,
+    modality: row.modality === 'presencial' ? 'presencial' : 'distancia',
+    moodTags: Array.isArray(row.mood_tags) ? row.mood_tags : [],
+    isAiGenerated: Boolean(row.is_ai_generated),
+    createdAt: row.created_at ?? null,
+  };
+}
+
+/**
+ * Planes curados para la Ruleta Inteligente.
+ */
+export const PLAN_POOLS = Object.freeze({
+  distancia: [
+    { id: 'd1', title: 'Película sincronizada en pijama', tag: 'Tranquilo', calm: true, duration: '2h' },
+    { id: 'd2', title: 'Cocinar la misma cena en videollamada', tag: 'Creativo', calm: false, duration: '1h' },
+    { id: 'd3', title: 'Escuchar un álbum entero sin hablar', tag: 'Relax', calm: true, duration: '45m' },
+    { id: 'd4', title: 'Partida rápida de trivia o GeoGuessr', tag: 'Divertido', calm: false, duration: '30m' },
+    { id: 'd5', title: 'Leer 15 min juntos con té caliente', tag: 'Calma', calm: true, duration: '25m' },
+    { id: 'd6', title: 'Armar playlist de 6 canciones del mes', tag: 'Música', calm: true, duration: '35m' },
+  ],
+  presencial: [
+    { id: 'p1', title: 'Caminata nocturna por helado', tag: 'Relax', calm: true, duration: '1h' },
+    { id: 'p2', title: 'Café lento + librería sin celular', tag: 'Calma', calm: true, duration: '1.5h' },
+    { id: 'p3', title: 'Maratón de ramen casero y series', tag: 'Acogedor', calm: true, duration: '2.5h' },
+    { id: 'p4', title: 'Mercadito local y fotos analógicas', tag: 'Activo', calm: false, duration: '2h' },
+    { id: 'p5', title: 'Picnic al atardecer con bocina mini', tag: 'Aire libre', calm: true, duration: '2h' },
+    { id: 'p6', title: 'Probar un restaurante nuevo al azar', tag: 'Aventura', calm: false, duration: '1.5h' },
+  ],
+});
+
+export const AI_SURPRISE_PLANS = Object.freeze({
+  distancia_calm: [
+    {
+      title: 'Audio-carta de 2 minutos + vela encendida',
+      reason: 'Cero presión, ideal para bajar revoluciones juntos.',
+      tag: 'Calma · 15 min',
+    },
+    {
+      title: 'Tour virtual por una cafetería en Tokio',
+      reason: 'Ambiente lo-fi suave mientras conversan despacio.',
+      tag: 'Suave · 30 min',
+    },
+    {
+      title: 'Dibujarse un retrato rápido de 60 segundos',
+      reason: 'Saca una sonrisa ligera sin requerir energía alta.',
+      tag: 'Ligero · 20 min',
+    },
+  ],
+  distancia_active: [
+    {
+      title: 'Reto de desayuno sorpresa por delivery',
+      reason: 'Cada uno elige el antojo del otro sin avisar.',
+      tag: 'Sorpresa · 40 min',
+    },
+    {
+      title: 'Noche de cortos animados y votación',
+      reason: 'Tres cortos de 10 min con puntaje propio.',
+      tag: 'Dinámico · 50 min',
+    },
+    {
+      title: 'Planear el próximo fin de semana en 3 pines',
+      reason: 'Emoción compartida mirando su próximo encuentro.',
+      tag: 'Ilusión · 25 min',
+    },
+  ],
+  presencial_calm: [
+    {
+      title: 'Siesta compartida con lluvia de fondo',
+      reason: 'Presencia pura sin agenda ni ruido.',
+      tag: 'Refugio · 1h',
+    },
+    {
+      title: 'Panadería de barrio + banca al sol',
+      reason: 'Plan corto, rico y sin multitudes.',
+      tag: 'Suave · 45 min',
+    },
+    {
+      title: 'Masaje de hombros + playlist acústica',
+      reason: 'Recarga directa cuando el día estuvo pesado.',
+      tag: 'Cuidado · 30 min',
+    },
+  ],
+  presencial_active: [
+    {
+      title: 'Ruta de 3 cafés de especialidad',
+      reason: 'Caminar, probar y calificar el mejor espresso.',
+      tag: 'Exploración · 2h',
+    },
+    {
+      title: 'Tarde de arcade o boliche retro',
+      reason: 'Competencia sana y risas garantizadas.',
+      tag: 'Energía · 1.5h',
+    },
+    {
+      title: 'Mirador al atardecer con termo de chocolate',
+      reason: 'Cierre memorable para celebrar que están cerca.',
+      tag: 'Especial · 1.5h',
+    },
+  ],
+});
+
+/* ============================================================================
+ * Storage Layer (@capacitor/preferences + in-memory cache)
+ * ========================================================================== */
 const memoryCache = new Map();
 const listeners = new Map();
 
@@ -28,10 +381,6 @@ function notify(key, value) {
   }
 }
 
-/**
- * Suscribe un callback a cambios locales de una llave específica.
- * Devuelve una función para cancelar la suscripción.
- */
 export function subscribe(key, listener) {
   if (!listeners.has(key)) {
     listeners.set(key, new Set());
@@ -48,9 +397,6 @@ export function subscribe(key, listener) {
   };
 }
 
-/**
- * Lee un valor JSON desde caché en memoria o `@capacitor/preferences`.
- */
 export async function getItem(key, fallback = null) {
   if (memoryCache.has(key)) {
     return memoryCache.get(key);
@@ -71,10 +417,6 @@ export async function getItem(key, fallback = null) {
   }
 }
 
-/**
- * Guarda un valor JSON aplicando actualización optimista en memoria y
- * persistiendo en `@capacitor/preferences`.
- */
 export async function setItem(key, value) {
   memoryCache.set(key, value);
   notify(key, value);
@@ -86,15 +428,11 @@ export async function setItem(key, value) {
     });
   } catch (error) {
     console.error(`[store] Error guardando "${key}":`, error);
-    throw error;
   }
 
   return value;
 }
 
-/**
- * Elimina una llave de la caché en memoria y de `@capacitor/preferences`.
- */
 export async function removeItem(key) {
   memoryCache.delete(key);
   notify(key, null);
@@ -103,13 +441,9 @@ export async function removeItem(key) {
     await Preferences.remove({ key });
   } catch (error) {
     console.error(`[store] Error eliminando "${key}":`, error);
-    throw error;
   }
 }
 
-/**
- * Obtiene el snapshot plano de la pareja listo para renderizado inmediato y Widgets.
- */
 export async function getWidgetSnapshot() {
   const stored = await getItem(STORAGE_KEYS.PARTNER_WIDGET_SNAPSHOT, null);
   return {
@@ -118,10 +452,6 @@ export async function getWidgetSnapshot() {
   };
 }
 
-/**
- * Actualiza parcialmente `partner_widget_snapshot` manteniendo el formato plano
- * y actualizando `last_updated` en formato ISO-8601.
- */
 export async function updateWidgetSnapshot(partial = {}) {
   const current = await getWidgetSnapshot();
   const next = {
@@ -135,6 +465,937 @@ export async function updateWidgetSnapshot(partial = {}) {
   return setItem(STORAGE_KEYS.PARTNER_WIDGET_SNAPSHOT, next);
 }
 
+/* ============================================================================
+ * Reactive App State (Local-First + Supabase Realtime Sync)
+ * ========================================================================== */
+const appListeners = new Set();
+
+let mySentRow = null;
+let partnerSentRow = null;
+let unsubscribeRealtime = null;
+let missYouSyncInFlight = false;
+let missYouSyncPending = false;
+
+const initialMonth = buildMonthHeatmap([], 0);
+
+let appState = {
+  device: {
+    role: null, // 'A' | 'B' | null
+    roleSource: null, // 'url' | 'storage' | null
+    myId: null,
+    partnerId: null,
+    profileLabels: {
+      A: 'Usuario A',
+      B: 'Usuario B',
+    },
+  },
+  sync: {
+    configured: isSupabaseConfigured,
+    status: isSupabaseConfigured ? 'connecting' : 'local', // 'local' | 'connecting' | 'synced' | 'error'
+  },
+  partner: {
+    name: 'Mina',
+    initials: 'M',
+    city: 'CDMX',
+    status: 'alegre',
+    silentMode: false,
+    updatedAt: null,
+    lastActive: 'sin registro',
+  },
+  me: {
+    name: 'Leo',
+    status: 'alegre',
+    silentMode: false,
+  },
+  missYou: {
+    count: 0,
+    level: 0,
+    silentAccumulated: 0,
+    incomingQueuedSilentCount: 0,
+    lastTapAt: null,
+    monthLabel: initialMonth.monthLabel,
+    todayDay: initialMonth.todayDay,
+    firstWeekdayOffset: initialMonth.firstWeekdayOffset,
+    heatmap: initialMonth.days,
+  },
+  walkieTalkie: {
+    id: 'clip-01',
+    type: 'video',
+    durationSec: 14,
+    seen: false,
+    isFavorite: false,
+    reacted: false,
+    caption: 'Atardecer desde la ventana pensando en ti',
+    sentAt: 'Hace 12 min',
+    sender: 'Mina',
+    expiresInDays: 14,
+    themeVariant: 'sunset',
+  },
+  board: {
+    id: null,
+    type: 'note', // 'note' | 'drawing'
+    noteText: 'Escribe una nota o dibuja algo para tu pareja ✦',
+    drawingDataUrl: null,
+    updatedBy: 'Pizarrón',
+    updatedAt: 'sin publicaciones',
+  },
+  roulette: {
+    modality: 'distancia', // 'distancia' | 'presencial'
+    plans: [],
+    plansLoaded: false,
+    acceptedPlan: null,
+  },
+  ui: {
+    activeOverlay: null, // null | 'status' | 'heatmap' | 'walkie-player' | 'walkie-camera' | 'board' | 'roulette'
+    needsDeviceSetup: false,
+    devPanelOpen: false,
+  },
+};
+
+function emitAppState() {
+  for (const listener of appListeners) {
+    listener(appState);
+  }
+}
+
+export function getAppState() {
+  return appState;
+}
+
+export function subscribeAppState(listener) {
+  appListeners.add(listener);
+  return () => appListeners.delete(listener);
+}
+
+function syncSnapshotFromState() {
+  updateWidgetSnapshot({
+    partner_status: appState.partner.status,
+    miss_you_count: appState.missYou.count,
+    miss_you_level: appState.missYou.level,
+    last_board_type: appState.board.type,
+    last_updated: new Date().toISOString(),
+  });
+}
+
+function applyProfileRow(row, { notifySilentRelease = false } = {}) {
+  if (!row || !row.id) return;
+
+  const { myId, partnerId } = appState.device;
+  const rowName = row.display_name || row.name || null;
+  const validStatus = STATUS_MAP[row.status] ? row.status : null;
+  const statusMeta = validStatus ? getStatusMeta(validStatus) : null;
+  const silentMode =
+    typeof row.silent_mode === 'boolean'
+      ? row.silent_mode
+      : Boolean(statusMeta?.silent);
+
+  // Actualizar etiquetas visibles para el selector de dispositivo
+  if (rowName && row.id === SUPABASE_ENV.userAId) {
+    appState = {
+      ...appState,
+      device: {
+        ...appState.device,
+        profileLabels: { ...appState.device.profileLabels, A: rowName },
+      },
+    };
+  } else if (rowName && row.id === SUPABASE_ENV.userBId) {
+    appState = {
+      ...appState,
+      device: {
+        ...appState.device,
+        profileLabels: { ...appState.device.profileLabels, B: rowName },
+      },
+    };
+  }
+
+  if (partnerId && row.id === partnerId) {
+    const wasSilent = appState.partner.silentMode;
+    const nextName = rowName || appState.partner.name;
+    const updatedAt = row.updated_at || appState.partner.updatedAt;
+    appState = {
+      ...appState,
+      partner: {
+        ...appState.partner,
+        name: nextName,
+        initials: getInitials(nextName, appState.partner.initials),
+        status: validStatus ?? appState.partner.status,
+        silentMode,
+        updatedAt,
+        lastActive: formatRelativeTime(updatedAt),
+      },
+    };
+
+    if (notifySilentRelease && wasSilent && !silentMode) {
+      const deliveredCount = mySentRow?.queuedSilentCount || appState.missYou.silentAccumulated || 0;
+      if (deliveredCount > 0) {
+        showToast(
+          `${nextName} salió de modo silencio · ${deliveredCount} ${
+            deliveredCount === 1 ? 'toque entregado' : 'toques entregados'
+          }`
+        );
+        appState = {
+          ...appState,
+          missYou: {
+            ...appState.missYou,
+            silentAccumulated: 0,
+          },
+        };
+        if (mySentRow?.id) {
+          mySentRow = { ...mySentRow, queuedSilentCount: 0 };
+          resetQueuedSilentCount(mySentRow.id);
+        }
+      }
+    }
+
+    syncSnapshotFromState();
+    emitAppState();
+    return;
+  }
+
+  if (myId && row.id === myId) {
+    appState = {
+      ...appState,
+      me: {
+        ...appState.me,
+        name: rowName || appState.me.name,
+        status: validStatus ?? appState.me.status,
+        silentMode,
+      },
+    };
+    emitAppState();
+  }
+}
+
+function isRowForToday(row) {
+  if (!row) return false;
+  const todayKey = getLogicalDayKey();
+  return !row.dayDate || row.dayDate === todayKey;
+}
+
+function applyMissYouRow(row) {
+  if (!row || !isRowForToday(row)) return;
+
+  const { myId } = appState.device;
+  const isFromPartner = Boolean(row.senderId && myId && row.senderId !== myId);
+
+  if (isFromPartner) {
+    partnerSentRow = row;
+  } else {
+    mySentRow = row;
+    // Evitar pisar un incremento optimista propio mientras la escritura sigue en vuelo
+    if (missYouSyncInFlight || missYouSyncPending) return;
+  }
+
+  const nextCount = row.count;
+  const nextLevel = getMissYouLevel(nextCount);
+  const nextHeatmap = updateTodayHeatmapCell(
+    appState.missYou.heatmap,
+    appState.missYou.todayDay,
+    nextCount
+  );
+
+  appState = {
+    ...appState,
+    missYou: {
+      ...appState.missYou,
+      count: nextCount,
+      level: nextLevel,
+      silentAccumulated: isFromPartner
+        ? appState.missYou.silentAccumulated
+        : row.queuedSilentCount,
+      incomingQueuedSilentCount: isFromPartner
+        ? row.queuedSilentCount
+        : appState.missYou.incomingQueuedSilentCount,
+      heatmap: nextHeatmap,
+    },
+  };
+
+  syncSnapshotFromState();
+  emitAppState();
+}
+
+function applyBoardItemRow(row, { fromRealtime = false } = {}) {
+  if (!row || !row.type) return;
+
+  const isMine = Boolean(appState.device.myId && row.author_id === appState.device.myId);
+  const authorLabel = isMine ? 'Tú' : appState.partner.name;
+  const isDrawing = row.type === 'drawing';
+
+  appState = {
+    ...appState,
+    board: {
+      id: row.id ?? null,
+      type: isDrawing ? 'drawing' : 'note',
+      noteText: isDrawing ? appState.board.noteText : String(row.content ?? ''),
+      drawingDataUrl: isDrawing ? String(row.content ?? '') : appState.board.drawingDataUrl,
+      updatedBy: authorLabel,
+      updatedAt: formatRelativeTime(row.created_at),
+    },
+  };
+
+  syncSnapshotFromState();
+  emitAppState();
+
+  if (fromRealtime && !isMine) {
+    showToast(`${authorLabel} actualizó el pizarrón`);
+  }
+}
+
+function applyRoulettePlanInsert(row) {
+  const normalized = normalizePlanRow(row);
+  if (!normalized) return;
+
+  const exists = appState.roulette.plans.some(
+    (p) =>
+      p.id === normalized.id ||
+      (String(p.id).startsWith('temp-') &&
+        p.title === normalized.title &&
+        p.modality === normalized.modality)
+  );
+
+  const nextPlans = exists
+    ? appState.roulette.plans.map((p) =>
+        p.id === normalized.id ||
+        (String(p.id).startsWith('temp-') &&
+          p.title === normalized.title &&
+          p.modality === normalized.modality)
+          ? normalized
+          : p
+      )
+    : [normalized, ...appState.roulette.plans];
+
+  appState = {
+    ...appState,
+    roulette: {
+      ...appState.roulette,
+      plans: nextPlans,
+      plansLoaded: true,
+    },
+  };
+  emitAppState();
+}
+
+async function flushMissYouSync() {
+  if (!isSupabaseConfigured || !appState.device.role) return;
+
+  if (missYouSyncInFlight) {
+    missYouSyncPending = true;
+    return;
+  }
+
+  missYouSyncInFlight = true;
+  missYouSyncPending = false;
+
+  try {
+    const { data } = await upsertMissYouDaily({
+      existingRow: mySentRow,
+      senderId: appState.device.myId,
+      receiverId: appState.device.partnerId,
+      dayDate: getLogicalDayKey(),
+      count: appState.missYou.count,
+      queuedSilentCount: appState.missYou.silentAccumulated,
+    });
+
+    if (data) {
+      mySentRow = data;
+    }
+  } finally {
+    missYouSyncInFlight = false;
+    if (missYouSyncPending) {
+      flushMissYouSync();
+    }
+  }
+}
+
+async function connectSupabaseSync() {
+  if (unsubscribeRealtime) {
+    unsubscribeRealtime();
+    unsubscribeRealtime = null;
+  }
+
+  if (!isSupabaseConfigured || !appState.device.role) {
+    appState = {
+      ...appState,
+      sync: {
+        ...appState.sync,
+        status: 'local',
+      },
+    };
+    emitAppState();
+    return;
+  }
+
+  appState = {
+    ...appState,
+    sync: {
+      ...appState.sync,
+      status: 'connecting',
+    },
+  };
+  emitAppState();
+
+  // 1. Hidratación inicial desde Supabase en segundo plano (sin bloquear primer render)
+  const [{ data: profiles }, { data: dailyRows }, { data: latestBoard }, { data: planRows }] =
+    await Promise.all([
+      fetchCoupleProfiles(),
+      fetchMissYouDailyRows(),
+      fetchLatestBoardItem(),
+      fetchRoulettePlans(),
+    ]);
+
+  if (Array.isArray(profiles)) {
+    for (const row of profiles) {
+      applyProfileRow(row);
+    }
+  }
+
+  if (Array.isArray(dailyRows)) {
+    const todayRows = dailyRows.filter((row) => isRowForToday(row));
+    const { myId, partnerId } = appState.device;
+    mySentRow = todayRows.find((r) => r.senderId === myId) ?? null;
+    partnerSentRow = todayRows.find((r) => r.senderId === partnerId) ?? null;
+
+    // Elegir la fila más reciente (o de mayor conteo) entre ambos para reflejar el pulso actual
+    const latestRow = todayRows[0] ?? null;
+    const displayCount = latestRow
+      ? Math.max(mySentRow?.count ?? 0, partnerSentRow?.count ?? 0, latestRow.count)
+      : 0;
+    const displayLevel = getMissYouLevel(displayCount);
+    const monthGrid = buildMonthHeatmap(dailyRows, displayCount);
+
+    appState = {
+      ...appState,
+      missYou: {
+        ...appState.missYou,
+        count: displayCount,
+        level: displayLevel,
+        silentAccumulated: mySentRow?.queuedSilentCount ?? 0,
+        incomingQueuedSilentCount: partnerSentRow?.queuedSilentCount ?? 0,
+        monthLabel: monthGrid.monthLabel,
+        todayDay: monthGrid.todayDay,
+        firstWeekdayOffset: monthGrid.firstWeekdayOffset,
+        heatmap: monthGrid.days,
+      },
+    };
+    syncSnapshotFromState();
+    emitAppState();
+  }
+
+  if (latestBoard) {
+    applyBoardItemRow(latestBoard, { fromRealtime: false });
+  }
+
+  if (Array.isArray(planRows)) {
+    appState = {
+      ...appState,
+      roulette: {
+        ...appState.roulette,
+        plans: planRows.map(normalizePlanRow).filter(Boolean),
+        plansLoaded: true,
+      },
+    };
+    emitAppState();
+  }
+
+  // 2. Suscripción Realtime a `profiles`, `miss_you_daily`, `board_items` y `roulette_plans`
+  unsubscribeRealtime = subscribeToCoupleRealtime({
+    onProfileChange: (row) => applyProfileRow(row, { notifySilentRelease: true }),
+    onMissYouChange: (row) => applyMissYouRow(row),
+    onBoardInsert: (row) => applyBoardItemRow(row, { fromRealtime: true }),
+    onRoulettePlanInsert: (row) => applyRoulettePlanInsert(row),
+    onStatusChange: (status) => {
+      appState = {
+        ...appState,
+        sync: {
+          ...appState.sync,
+          status,
+        },
+      };
+      emitAppState();
+    },
+  });
+}
+
+export async function selectDeviceRole(role) {
+  if (role !== 'A' && role !== 'B') return;
+
+  const identity = resolveIdentityIds(role);
+  await setItem(STORAGE_KEYS.DEVICE_ROLE, role);
+
+  mySentRow = null;
+  partnerSentRow = null;
+  appState = {
+    ...appState,
+    device: {
+      ...appState.device,
+      role: identity.role,
+      roleSource: 'storage',
+      myId: identity.myId,
+      partnerId: identity.partnerId,
+    },
+    ui: {
+      ...appState.ui,
+      needsDeviceSetup: false,
+    },
+  };
+  emitAppState();
+
+  await connectSupabaseSync();
+}
+
+export async function initAppState() {
+  // 1. Arranque Local-First desde partner_widget_snapshot + prioridad a ?role=A|B en URL
+  const urlRole = getUrlRoleOverride();
+  const [snapshot, savedRole] = await Promise.all([
+    getWidgetSnapshot(),
+    getItem(STORAGE_KEYS.DEVICE_ROLE, null),
+  ]);
+
+  // Cuando se usa ?role=A|B en multi-pestaña evitamos mezclar el snapshot compartido de localStorage al arrancar
+  if (!urlRole && snapshot && snapshot.last_updated) {
+    const count = Number.isFinite(snapshot.miss_you_count)
+      ? snapshot.miss_you_count
+      : appState.missYou.count;
+    const status = STATUS_MAP[snapshot.partner_status]
+      ? snapshot.partner_status
+      : appState.partner.status;
+
+    const monthGrid = buildMonthHeatmap([], count);
+    appState = {
+      ...appState,
+      partner: {
+        ...appState.partner,
+        status,
+        silentMode: getStatusMeta(status).silent,
+      },
+      missYou: {
+        ...appState.missYou,
+        count,
+        level: getMissYouLevel(count),
+        monthLabel: monthGrid.monthLabel,
+        todayDay: monthGrid.todayDay,
+        firstWeekdayOffset: monthGrid.firstWeekdayOffset,
+        heatmap: monthGrid.days,
+      },
+    };
+  } else {
+    syncSnapshotFromState();
+  }
+
+  const effectiveRole = urlRole || (savedRole === 'A' || savedRole === 'B' ? savedRole : null);
+
+  if (effectiveRole) {
+    const identity = resolveIdentityIds(effectiveRole);
+    appState = {
+      ...appState,
+      device: {
+        ...appState.device,
+        role: identity.role,
+        roleSource: urlRole ? 'url' : 'storage',
+        myId: identity.myId,
+        partnerId: identity.partnerId,
+      },
+      ui: {
+        ...appState.ui,
+        needsDeviceSetup: false,
+      },
+    };
+    emitAppState();
+    await connectSupabaseSync();
+  } else {
+    // Primera vez en este dispositivo: pedir selección única de Usuario A o B
+    appState = {
+      ...appState,
+      ui: {
+        ...appState.ui,
+        needsDeviceSetup: true,
+      },
+    };
+    emitAppState();
+
+    // Precargar nombres reales desde profiles si Supabase está configurado
+    if (isSupabaseConfigured) {
+      const { data: profiles } = await fetchCoupleProfiles();
+      if (Array.isArray(profiles)) {
+        for (const row of profiles) {
+          applyProfileRow(row);
+        }
+        emitAppState();
+      }
+    }
+  }
+
+  return appState;
+}
+
+/* ============================================================================
+ * Toast Bus
+ * ========================================================================== */
+const toastListeners = new Set();
+
+export function onToast(listener) {
+  toastListeners.add(listener);
+  return () => toastListeners.delete(listener);
+}
+
+export function showToast(message) {
+  for (const listener of toastListeners) {
+    listener(message);
+  }
+}
+
+/* ============================================================================
+ * Domain Actions (Optimistic UI + Background Sync)
+ * ========================================================================== */
+export function incrementMissYou(amount = 1) {
+  const nextCount = appState.missYou.count + amount;
+  const nextLevel = getMissYouLevel(nextCount);
+  const partnerMeta = getStatusMeta(appState.partner.status);
+  const isPartnerSilent = Boolean(appState.partner.silentMode || partnerMeta.silent);
+  const nextSilentAccumulated = isPartnerSilent
+    ? appState.missYou.silentAccumulated + amount
+    : appState.missYou.silentAccumulated;
+
+  const nextHeatmap = updateTodayHeatmapCell(
+    appState.missYou.heatmap,
+    appState.missYou.todayDay,
+    nextCount
+  );
+
+  // 1. UI Optimista + caché local inmediata
+  appState = {
+    ...appState,
+    missYou: {
+      ...appState.missYou,
+      count: nextCount,
+      level: nextLevel,
+      silentAccumulated: nextSilentAccumulated,
+      lastTapAt: Date.now(),
+      heatmap: nextHeatmap,
+    },
+  };
+
+  syncSnapshotFromState();
+  emitAppState();
+
+  // 2. Sincronización en segundo plano hacia Supabase (`miss_you_daily`)
+  flushMissYouSync();
+
+  return {
+    count: nextCount,
+    level: nextLevel,
+    silent: isPartnerSilent,
+    queuedSilentCount: nextSilentAccumulated,
+  };
+}
+
+export function setMissYouCount(count) {
+  const safeCount = Math.max(0, Number(count) || 0);
+  const nextLevel = getMissYouLevel(safeCount);
+  const nextHeatmap = updateTodayHeatmapCell(
+    appState.missYou.heatmap,
+    appState.missYou.todayDay,
+    safeCount
+  );
+
+  appState = {
+    ...appState,
+    missYou: {
+      ...appState.missYou,
+      count: safeCount,
+      level: nextLevel,
+      heatmap: nextHeatmap,
+    },
+  };
+
+  syncSnapshotFromState();
+  emitAppState();
+  flushMissYouSync();
+}
+
+export function setMyStatus(statusId) {
+  if (!STATUS_MAP[statusId]) return;
+  const meta = getStatusMeta(statusId);
+  const wasSilent = Boolean(appState.me.silentMode);
+  const isNowAvailable = !meta.silent;
+
+  // 1. UI Optimista
+  appState = {
+    ...appState,
+    me: {
+      ...appState.me,
+      status: statusId,
+      silentMode: meta.silent,
+    },
+  };
+
+  // Si salimos de ocupado/concentrado a un estado disponible, entregar resumen y reiniciar queued_silent_count
+  if (wasSilent && isNowAvailable) {
+    const queuedIncoming =
+      partnerSentRow?.queuedSilentCount || appState.missYou.incomingQueuedSilentCount || 0;
+
+    if (queuedIncoming > 0) {
+      showToast(
+        `Mientras estabas en silencio recibiste ${queuedIncoming} ${
+          queuedIncoming === 1 ? 'toque' : 'toques'
+        } de ${appState.partner.name}`
+      );
+
+      appState = {
+        ...appState,
+        missYou: {
+          ...appState.missYou,
+          incomingQueuedSilentCount: 0,
+        },
+      };
+
+      if (partnerSentRow?.id) {
+        partnerSentRow = { ...partnerSentRow, queuedSilentCount: 0 };
+        resetQueuedSilentCount(partnerSentRow.id);
+      }
+    }
+  }
+
+  emitAppState();
+
+  // 2. Sincronización en segundo plano hacia Supabase (`profiles` via upsert)
+  if (isSupabaseConfigured && appState.device.myId) {
+    updateProfileStatus({
+      userId: appState.device.myId,
+      displayName: appState.me.name,
+      status: statusId,
+      silentMode: meta.silent,
+    });
+  }
+}
+
+export function setPartnerStatus(statusId) {
+  if (!STATUS_MAP[statusId]) return;
+  const nextMeta = getStatusMeta(statusId);
+  appState = {
+    ...appState,
+    partner: {
+      ...appState.partner,
+      status: statusId,
+      silentMode: nextMeta.silent,
+      lastActive: 'ahora',
+    },
+    missYou: {
+      ...appState.missYou,
+      silentAccumulated: nextMeta.silent ? Math.max(appState.missYou.silentAccumulated, 2) : 0,
+    },
+  };
+  syncSnapshotFromState();
+  emitAppState();
+}
+
+export function openOverlay(overlayName) {
+  appState = {
+    ...appState,
+    ui: {
+      ...appState.ui,
+      activeOverlay: overlayName,
+    },
+  };
+  emitAppState();
+}
+
+export function closeOverlay() {
+  appState = {
+    ...appState,
+    ui: {
+      ...appState.ui,
+      activeOverlay: null,
+    },
+  };
+  emitAppState();
+}
+
+export function toggleDevPanel(force) {
+  const next = typeof force === 'boolean' ? force : !appState.ui.devPanelOpen;
+  appState = {
+    ...appState,
+    ui: {
+      ...appState.ui,
+      devPanelOpen: next,
+    },
+  };
+  emitAppState();
+}
+
+export function markWalkieSeen(seen = true) {
+  appState = {
+    ...appState,
+    walkieTalkie: {
+      ...appState.walkieTalkie,
+      seen,
+    },
+  };
+  emitAppState();
+}
+
+export function toggleWalkieFavorite() {
+  const nextFav = !appState.walkieTalkie.isFavorite;
+  appState = {
+    ...appState,
+    walkieTalkie: {
+      ...appState.walkieTalkie,
+      isFavorite: nextFav,
+    },
+  };
+  emitAppState();
+  return nextFav;
+}
+
+export function reactToWalkie() {
+  appState = {
+    ...appState,
+    walkieTalkie: {
+      ...appState.walkieTalkie,
+      reacted: true,
+    },
+  };
+  emitAppState();
+}
+
+export function sendWalkieClip({ type = 'video', durationSec = 8, caption = 'Clip recién grabado' }) {
+  appState = {
+    ...appState,
+    walkieTalkie: {
+      ...appState.walkieTalkie,
+      id: `clip-${Date.now()}`,
+      type,
+      durationSec,
+      seen: true,
+      isFavorite: false,
+      reacted: false,
+      caption,
+      sentAt: 'Enviado ahora',
+      sender: 'Tú',
+      themeVariant: type === 'photo' ? 'dusk' : 'ember',
+    },
+  };
+  emitAppState();
+}
+
+export function saveBoardNote(noteText) {
+  const cleanText = noteText.trim().slice(0, 180);
+  if (!cleanText) return;
+
+  // 1. UI Optimista + widget snapshot
+  appState = {
+    ...appState,
+    board: {
+      ...appState.board,
+      type: 'note',
+      noteText: cleanText,
+      updatedBy: 'Tú',
+      updatedAt: 'ahora',
+    },
+  };
+  syncSnapshotFromState();
+  emitAppState();
+
+  // 2. Persistencia en Supabase (`board_items`)
+  if (isSupabaseConfigured && appState.device.myId) {
+    insertBoardItem({
+      authorId: appState.device.myId,
+      type: 'note',
+      content: cleanText,
+    });
+  }
+}
+
+export function saveBoardDrawing(dataUrl) {
+  if (!dataUrl) return;
+
+  // 1. UI Optimista + widget snapshot
+  appState = {
+    ...appState,
+    board: {
+      ...appState.board,
+      type: 'drawing',
+      drawingDataUrl: dataUrl,
+      updatedBy: 'Tú',
+      updatedAt: 'ahora',
+    },
+  };
+  syncSnapshotFromState();
+  emitAppState();
+
+  // 2. Persistencia en Supabase (`board_items`)
+  if (isSupabaseConfigured && appState.device.myId) {
+    insertBoardItem({
+      authorId: appState.device.myId,
+      type: 'drawing',
+      content: dataUrl,
+    });
+  }
+}
+
+export function setRouletteModality(modality) {
+  appState = {
+    ...appState,
+    roulette: {
+      ...appState.roulette,
+      modality,
+    },
+  };
+  emitAppState();
+}
+
+export async function addRoulettePlan({ title, modality, moodTags = [] }) {
+  const cleanTitle = String(title || '').trim();
+  if (!cleanTitle) return null;
+
+  const safeModality = modality === 'presencial' ? 'presencial' : 'distancia';
+  const tempPlan = {
+    id: `temp-${Date.now()}`,
+    title: cleanTitle,
+    modality: safeModality,
+    moodTags,
+    isAiGenerated: false,
+    createdAt: new Date().toISOString(),
+  };
+
+  // 1. UI Optimista
+  appState = {
+    ...appState,
+    roulette: {
+      ...appState.roulette,
+      plans: [tempPlan, ...appState.roulette.plans],
+      plansLoaded: true,
+    },
+  };
+  emitAppState();
+
+  // 2. Persistencia en Supabase (`roulette_plans`)
+  if (isSupabaseConfigured) {
+    const { data } = await insertRoulettePlan({
+      title: cleanTitle,
+      modality: safeModality,
+      moodTags,
+    });
+    if (data) {
+      applyRoulettePlanInsert(data);
+      return normalizePlanRow(data);
+    }
+  }
+
+  return tempPlan;
+}
+
+export function acceptRoulettePlan(plan) {
+  appState = {
+    ...appState,
+    roulette: {
+      ...appState.roulette,
+      acceptedPlan: plan,
+    },
+  };
+  emitAppState();
+}
+
 export const store = {
   KEYS: STORAGE_KEYS,
   subscribe,
@@ -143,4 +1404,8 @@ export const store = {
   removeItem,
   getWidgetSnapshot,
   updateWidgetSnapshot,
+  getAppState,
+  subscribeAppState,
+  initAppState,
+  selectDeviceRole,
 };
