@@ -3,6 +3,7 @@ import {
   SUPABASE_ENV,
   fetchCoupleProfiles,
   fetchLatestBoardItem,
+  fetchLatestWalkieClip,
   fetchMissYouDailyRows,
   fetchRoulettePlans,
   getCurrentMonthMeta,
@@ -10,11 +11,14 @@ import {
   getUrlRoleOverride,
   insertBoardItem,
   insertRoulettePlan,
+  insertWalkieClip,
   isSupabaseConfigured,
   resetQueuedSilentCount,
   resolveIdentityIds,
   subscribeToCoupleRealtime,
   updateProfileStatus,
+  updateWalkieClip,
+  uploadWalkieMedia,
   upsertMissYouDaily,
 } from './supabase.js';
 
@@ -519,17 +523,22 @@ let appState = {
     heatmap: initialMonth.days,
   },
   walkieTalkie: {
-    id: 'clip-01',
-    type: 'video',
-    durationSec: 14,
-    seen: false,
+    id: null,
+    senderId: null,
+    type: 'photo', // 'photo' | 'video'
+    mediaUrl: null,
+    durationSec: 20,
+    seen: true,
     isFavorite: false,
     reacted: false,
-    caption: 'Atardecer desde la ventana pensando en ti',
-    sentAt: 'Hace 12 min',
-    sender: 'Mina',
+    reaction: null,
+    caption: 'Graba o toma una foto rápida para tu pareja',
+    sentAt: 'sin cápsulas',
+    sender: 'Walkie-Talkie',
+    isMine: false,
     expiresInDays: 14,
     themeVariant: 'sunset',
+    uploading: false,
   },
   board: {
     id: null,
@@ -775,6 +784,64 @@ function applyRoulettePlanInsert(row) {
   emitAppState();
 }
 
+function computeDaysRemaining(expiresAt) {
+  if (!expiresAt) return 14;
+  const ms = new Date(expiresAt).getTime() - Date.now();
+  if (Number.isNaN(ms) || ms <= 0) return 0;
+  return Math.max(1, Math.ceil(ms / (24 * 60 * 60 * 1000)));
+}
+
+function applyWalkieClipRow(row, { fromRealtime = false, eventType = '' } = {}) {
+  if (!row || !row.id) return;
+
+  const isMine = Boolean(appState.device.myId && row.sender_id === appState.device.myId);
+  const senderLabel = isMine ? 'Tú' : appState.partner.name;
+  const mediaType = row.media_type === 'video' ? 'video' : 'photo';
+  const prevReaction = appState.walkieTalkie.reaction;
+  const prevSeen = appState.walkieTalkie.seen;
+  const nextReaction = row.reaction || null;
+  const nextSeen = isMine ? Boolean(row.is_seen) : Boolean(row.is_seen);
+
+  appState = {
+    ...appState,
+    walkieTalkie: {
+      ...appState.walkieTalkie,
+      id: row.id,
+      senderId: row.sender_id ?? null,
+      type: mediaType,
+      mediaUrl: row.media_url ?? null,
+      durationSec: mediaType === 'video' ? 20 : 8,
+      seen: nextSeen,
+      isFavorite: Boolean(row.is_favorite),
+      reacted: Boolean(nextReaction),
+      reaction: nextReaction,
+      caption:
+        mediaType === 'video'
+          ? `Video enviado por ${senderLabel}`
+          : `Foto enviada por ${senderLabel}`,
+      sentAt: formatRelativeTime(row.created_at),
+      sender: senderLabel,
+      isMine,
+      expiresInDays: computeDaysRemaining(row.expires_at),
+      themeVariant: mediaType === 'photo' ? 'dusk' : 'sunset',
+      uploading: false,
+    },
+  };
+  emitAppState();
+
+  if (fromRealtime) {
+    if (eventType === 'INSERT' && !isMine) {
+      showToast(`${appState.partner.name} te envió un nuevo clip`);
+    } else if (eventType === 'UPDATE' && isMine) {
+      if (nextReaction && nextReaction !== prevReaction) {
+        showToast(`${appState.partner.name} reaccionó ${nextReaction} a tu clip`);
+      } else if (nextSeen && !prevSeen) {
+        showToast(`${appState.partner.name} vio tu clip`);
+      }
+    }
+  }
+}
+
 async function flushMissYouSync() {
   if (!isSupabaseConfigured || !appState.device.role) return;
 
@@ -835,13 +902,19 @@ async function connectSupabaseSync() {
   emitAppState();
 
   // 1. Hidratación inicial desde Supabase en segundo plano (sin bloquear primer render)
-  const [{ data: profiles }, { data: dailyRows }, { data: latestBoard }, { data: planRows }] =
-    await Promise.all([
-      fetchCoupleProfiles(),
-      fetchMissYouDailyRows(),
-      fetchLatestBoardItem(),
-      fetchRoulettePlans(),
-    ]);
+  const [
+    { data: profiles },
+    { data: dailyRows },
+    { data: latestBoard },
+    { data: planRows },
+    { data: latestWalkie },
+  ] = await Promise.all([
+    fetchCoupleProfiles(),
+    fetchMissYouDailyRows(),
+    fetchLatestBoardItem(),
+    fetchRoulettePlans(),
+    fetchLatestWalkieClip(),
+  ]);
 
   if (Array.isArray(profiles)) {
     for (const row of profiles) {
@@ -897,12 +970,18 @@ async function connectSupabaseSync() {
     emitAppState();
   }
 
-  // 2. Suscripción Realtime a `profiles`, `miss_you_daily`, `board_items` y `roulette_plans`
+  if (latestWalkie) {
+    applyWalkieClipRow(latestWalkie, { fromRealtime: false });
+  }
+
+  // 2. Suscripción Realtime a `profiles`, `miss_you_daily`, `board_items`, `roulette_plans` y `walkie_clips`
   unsubscribeRealtime = subscribeToCoupleRealtime({
     onProfileChange: (row) => applyProfileRow(row, { notifySilentRelease: true }),
     onMissYouChange: (row) => applyMissYouRow(row),
     onBoardInsert: (row) => applyBoardItemRow(row, { fromRealtime: true }),
     onRoulettePlanInsert: (row) => applyRoulettePlanInsert(row),
+    onWalkieChange: (row, eventType) =>
+      applyWalkieClipRow(row, { fromRealtime: true, eventType }),
     onStatusChange: (status) => {
       appState = {
         ...appState,
@@ -1227,58 +1306,146 @@ export function toggleDevPanel(force) {
 }
 
 export function markWalkieSeen(seen = true) {
+  const clip = appState.walkieTalkie;
   appState = {
     ...appState,
     walkieTalkie: {
-      ...appState.walkieTalkie,
+      ...clip,
       seen,
     },
   };
   emitAppState();
+
+  // Persistir `is_seen` en Supabase cuando la pareja abre el clip recibido
+  if (isSupabaseConfigured && clip.id && !clip.isMine) {
+    updateWalkieClip(clip.id, { is_seen: Boolean(seen) });
+  }
 }
 
 export function toggleWalkieFavorite() {
-  const nextFav = !appState.walkieTalkie.isFavorite;
+  const clip = appState.walkieTalkie;
+  const nextFav = !clip.isFavorite;
   appState = {
     ...appState,
     walkieTalkie: {
-      ...appState.walkieTalkie,
+      ...clip,
       isFavorite: nextFav,
     },
   };
   emitAppState();
+
+  if (isSupabaseConfigured && clip.id) {
+    updateWalkieClip(clip.id, { is_favorite: nextFav });
+  }
+
   return nextFav;
 }
 
-export function reactToWalkie() {
+export function reactToWalkie(reactionEmoji = '❤️') {
+  const clip = appState.walkieTalkie;
   appState = {
     ...appState,
     walkieTalkie: {
-      ...appState.walkieTalkie,
+      ...clip,
       reacted: true,
+      reaction: reactionEmoji,
     },
   };
   emitAppState();
+
+  if (isSupabaseConfigured && clip.id) {
+    updateWalkieClip(clip.id, { reaction: reactionEmoji });
+  }
 }
 
-export function sendWalkieClip({ type = 'video', durationSec = 8, caption = 'Clip recién grabado' }) {
+export async function sendWalkieClip({
+  blob = null,
+  mediaType = 'photo',
+  ext = 'webp',
+  mimeType = 'image/webp',
+  previewUrl = null,
+  durationSec = 8,
+}) {
+  const type = mediaType === 'video' ? 'video' : 'photo';
+
+  // Modo local sin Supabase
+  if (!isSupabaseConfigured || !appState.device.myId || !blob) {
+    appState = {
+      ...appState,
+      walkieTalkie: {
+        ...appState.walkieTalkie,
+        id: `local-${Date.now()}`,
+        senderId: appState.device.myId,
+        type,
+        mediaUrl: previewUrl,
+        durationSec,
+        seen: false,
+        isFavorite: false,
+        reacted: false,
+        reaction: null,
+        caption: type === 'video' ? 'Video enviado por Tú' : 'Foto enviada por Tú',
+        sentAt: 'ahora',
+        sender: 'Tú',
+        isMine: true,
+        themeVariant: type === 'photo' ? 'dusk' : 'ember',
+        uploading: false,
+      },
+    };
+    emitAppState();
+    return { ok: true };
+  }
+
   appState = {
     ...appState,
     walkieTalkie: {
       ...appState.walkieTalkie,
-      id: `clip-${Date.now()}`,
-      type,
-      durationSec,
-      seen: true,
-      isFavorite: false,
-      reacted: false,
-      caption,
-      sentAt: 'Enviado ahora',
-      sender: 'Tú',
-      themeVariant: type === 'photo' ? 'dusk' : 'ember',
+      uploading: true,
     },
   };
   emitAppState();
+
+  const { publicUrl, error: uploadError } = await uploadWalkieMedia({
+    blob,
+    myId: appState.device.myId,
+    ext,
+    mimeType,
+  });
+
+  if (uploadError || !publicUrl) {
+    appState = {
+      ...appState,
+      walkieTalkie: {
+        ...appState.walkieTalkie,
+        uploading: false,
+      },
+    };
+    emitAppState();
+    return { ok: false, error: uploadError || new Error('No se obtuvo URL pública') };
+  }
+
+  const { data, error: insertError } = await insertWalkieClip({
+    senderId: appState.device.myId,
+    mediaType: type,
+    mediaUrl: publicUrl,
+  });
+
+  if (insertError) {
+    appState = {
+      ...appState,
+      walkieTalkie: {
+        ...appState.walkieTalkie,
+        uploading: false,
+      },
+    };
+    emitAppState();
+    return { ok: false, error: insertError };
+  }
+
+  if (data) {
+    applyWalkieClipRow(data, { fromRealtime: false });
+  }
+
+  return { ok: true, data };
 }
 
 export function saveBoardNote(noteText) {

@@ -100,20 +100,44 @@ function renderConditionalBanner(state, partnerStatus) {
 }
 
 function renderWalkieThumb(walkie) {
-  const unseenClass = walkie.seen ? '' : 'walkie-thumb--unseen';
-  const statusLabel = walkie.seen ? 'Visto' : 'No visto';
+  const hasClip = Boolean(walkie.id || walkie.mediaUrl);
+  const isUnseenIncoming = hasClip && !walkie.seen && !walkie.isMine;
+  const unseenClass = isUnseenIncoming ? 'walkie-thumb--unseen' : '';
+  const statusLabel = !hasClip
+    ? 'Vacío'
+    : walkie.isMine
+      ? walkie.seen
+        ? 'Visto'
+        : 'Enviado'
+      : walkie.seen
+        ? 'Visto'
+        : 'No visto';
+
+  const mediaMarkup = walkie.mediaUrl
+    ? walkie.type === 'video'
+      ? `<video class="walkie-thumb__media" src="${escapeHtml(walkie.mediaUrl)}" muted playsinline preload="metadata"></video>`
+      : `<img class="walkie-thumb__media" src="${escapeHtml(walkie.mediaUrl)}" alt="Última cápsula de ${escapeHtml(walkie.sender)}" />`
+    : `<span class="walkie-thumb__orb" aria-hidden="true"></span>`;
 
   return `
     <button
       type="button"
       class="walkie-thumb ${unseenClass} walkie-thumb--${walkie.themeVariant}"
-      data-action="open-walkie-player"
-      aria-label="Reproducir último clip de ${escapeHtml(walkie.sender)}"
+      data-action="${hasClip ? 'open-walkie-player' : 'open-walkie-camera'}"
+      aria-label="${
+        hasClip
+          ? `Reproducir último clip de ${escapeHtml(walkie.sender)}`
+          : 'Grabar primer clip'
+      }"
     >
-      <span class="walkie-thumb__orb" aria-hidden="true"></span>
-      <span class="walkie-thumb__play" aria-hidden="true">${ICONS.play}</span>
-      <span class="walkie-thumb__duration">0:${String(walkie.durationSec).padStart(2, '0')}</span>
-      <span class="walkie-thumb__badge ${walkie.seen ? 'is-seen' : 'is-unseen'}">${statusLabel}</span>
+      ${mediaMarkup}
+      <span class="walkie-thumb__play" aria-hidden="true">${hasClip ? ICONS.play : ICONS.camera}</span>
+      ${
+        hasClip
+          ? `<span class="walkie-thumb__duration">${walkie.type === 'photo' ? 'Foto' : `0:${String(walkie.durationSec).padStart(2, '0')}`}</span>`
+          : ''
+      }
+      <span class="walkie-thumb__badge ${isUnseenIncoming ? 'is-unseen' : 'is-seen'}">${statusLabel}</span>
     </button>
   `;
 }
@@ -276,6 +300,7 @@ export function renderHome(state) {
               <p class="walkie-card__caption">${escapeHtml(state.walkieTalkie.caption)}</p>
               <div class="walkie-card__meta-row">
                 <span class="walkie-card__sender">De ${escapeHtml(state.walkieTalkie.sender)}</span>
+                ${state.walkieTalkie.reaction ? `<span class="walkie-card__react-pill">${escapeHtml(state.walkieTalkie.reaction)} Reacción</span>` : ''}
                 ${state.walkieTalkie.isFavorite ? `<span class="walkie-card__fav-pill">Guardado</span>` : ''}
               </div>
               <button type="button" class="walkie-record-btn" data-action="open-walkie-camera">

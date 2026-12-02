@@ -9,28 +9,78 @@ import {
   showToast,
   toggleWalkieFavorite,
 } from '../../core/store.js';
+import {
+  MAX_VIDEO_SECONDS,
+  capturePhoto,
+  capturePhotoFromVideoElement,
+  pickVideoFile,
+  requestCameraStream,
+  startVideoRecording,
+  stopCameraStream,
+} from '../../native/camera.js';
 import { triggerLevelHaptic, triggerSelectionHaptic } from '../../native/haptics.js';
-
-const MAX_SECONDS = 20;
 
 let playerPlaying = true;
 let playerElapsed = 0;
 let playerTimer = null;
 
-let cameraMode = 'video'; // 'video' | 'photo'
+let cameraMode = 'photo'; // 'photo' | 'video'
 let isRecording = false;
 let recordElapsed = 0;
-let recordTimer = null;
+let activeRecorder = null;
+let liveStream = null;
+let streamAttempted = false;
 let capturedClip = null;
 
-function stopTimers() {
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function formatKb(bytes) {
+  if (!bytes) return '';
+  if (bytes < 1024 * 1024) {
+    return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  }
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function revokeCapturedPreview() {
+  if (capturedClip?.previewUrl && capturedClip.previewUrl.startsWith('blob:')) {
+    URL.revokeObjectURL(capturedClip.previewUrl);
+  }
+}
+
+function cleanupPlayer() {
   if (playerTimer) {
     clearInterval(playerTimer);
     playerTimer = null;
   }
-  if (recordTimer) {
-    clearInterval(recordTimer);
-    recordTimer = null;
+}
+
+function cleanupCamera() {
+  if (activeRecorder) {
+    activeRecorder.stop();
+    activeRecorder = null;
+  }
+  if (liveStream) {
+    stopCameraStream(liveStream);
+    liveStream = null;
+  }
+  isRecording = false;
+  recordElapsed = 0;
+  streamAttempted = false;
+}
+
+function attachLiveStreamToDom(container) {
+  if (!liveStream) return;
+  const videoEl = container.querySelector('[data-camera-live-video]');
+  if (videoEl && videoEl.srcObject !== liveStream) {
+    videoEl.srcObject = liveStream;
+    videoEl.play().catch(() => {});
   }
 }
 
@@ -38,9 +88,22 @@ export function syncWalkieLifecycle(state, container) {
   const overlay = state.ui.activeOverlay;
 
   if (overlay === 'walkie-player') {
-    if (!state.walkieTalkie.seen) {
+    cleanupCamera();
+
+    // Marcar como visto en Supabase solo si es un clip recibido y aún no visto
+    if (state.walkieTalkie.id && !state.walkieTalkie.isMine && !state.walkieTalkie.seen) {
       markWalkieSeen(true);
     }
+
+    const playerVideo = container.querySelector('[data-walkie-player-video]');
+    if (playerVideo) {
+      if (playerPlaying) {
+        playerVideo.play().catch(() => {});
+      } else {
+        playerVideo.pause();
+      }
+    }
+
     if (!playerTimer && playerPlaying) {
       startPlayerLoop(container);
     }
@@ -48,40 +111,68 @@ export function syncWalkieLifecycle(state, container) {
   }
 
   if (overlay === 'walkie-camera') {
-    if (playerTimer) {
-      clearInterval(playerTimer);
-      playerTimer = null;
+    cleanupPlayer();
+
+    if (capturedClip) {
+      return;
+    }
+
+    if (liveStream) {
+      attachLiveStreamToDom(container);
+    } else if (!streamAttempted && cameraMode === 'video') {
+      streamAttempted = true;
+      requestCameraStream().then((stream) => {
+        if (getAppState().ui.activeOverlay !== 'walkie-camera') {
+          stopCameraStream(stream);
+          return;
+        }
+        if (stream) {
+          liveStream = stream;
+          attachLiveStreamToDom(container);
+        }
+      });
     }
     return;
   }
 
   // Closed
-  stopTimers();
+  cleanupPlayer();
+  cleanupCamera();
+  revokeCapturedPreview();
+  capturedClip = null;
   playerElapsed = 0;
   playerPlaying = true;
-  isRecording = false;
-  recordElapsed = 0;
-  capturedClip = null;
 }
 
 function startPlayerLoop(container) {
-  stopTimers();
+  cleanupPlayer();
   playerTimer = setInterval(() => {
     const state = getAppState();
     if (state.ui.activeOverlay !== 'walkie-player' || !playerPlaying) {
-      clearInterval(playerTimer);
-      playerTimer = null;
+      cleanupPlayer();
       return;
     }
 
-    const duration = Math.min(state.walkieTalkie.durationSec || MAX_SECONDS, MAX_SECONDS);
+    const videoEl = container.querySelector('[data-walkie-player-video]');
+    const fill = container.querySelector('[data-walkie-progress]');
+    const timeLabel = container.querySelector('[data-walkie-elapsed]');
+
+    if (videoEl && Number.isFinite(videoEl.duration) && videoEl.duration > 0) {
+      const dur = Math.min(videoEl.duration, MAX_VIDEO_SECONDS);
+      const cur = Math.min(videoEl.currentTime, dur);
+      if (fill) fill.style.width = `${Math.min(100, (cur / dur) * 100)}%`;
+      if (timeLabel) {
+        timeLabel.textContent = `0:${String(Math.floor(cur)).padStart(2, '0')} / 0:${String(Math.round(dur)).padStart(2, '0')}`;
+      }
+      return;
+    }
+
+    const duration = Math.min(state.walkieTalkie.durationSec || 8, MAX_VIDEO_SECONDS);
     playerElapsed += 0.1;
     if (playerElapsed >= duration) {
       playerElapsed = 0;
     }
 
-    const fill = container.querySelector('[data-walkie-progress]');
-    const timeLabel = container.querySelector('[data-walkie-elapsed]');
     if (fill) {
       fill.style.width = `${Math.min(100, (playerElapsed / duration) * 100)}%`;
     }
@@ -91,50 +182,40 @@ function startPlayerLoop(container) {
   }, 100);
 }
 
-function startRecordingLoop(container, rerender) {
-  stopTimers();
-  isRecording = true;
-  recordElapsed = 0;
-  capturedClip = null;
-  rerender();
-
-  recordTimer = setInterval(() => {
-    recordElapsed = +(recordElapsed + 0.1).toFixed(1);
-
-    const ring = container.querySelector('[data-record-ring]');
-    const counter = container.querySelector('[data-record-counter]');
-    if (ring) {
-      const circumference = 2 * Math.PI * 36;
-      const offset = circumference * (1 - Math.min(1, recordElapsed / MAX_SECONDS));
-      ring.style.strokeDashoffset = String(offset);
-    }
-    if (counter) {
-      counter.textContent = `0:${String(Math.floor(recordElapsed)).padStart(2, '0')} / 0:20`;
-    }
-
-    if (recordElapsed >= MAX_SECONDS) {
-      finishRecording(rerender);
-    }
-  }, 100);
-}
-
-function finishRecording(rerender) {
-  stopTimers();
-  isRecording = false;
-  const secs = Math.max(2, Math.round(recordElapsed));
-  capturedClip = {
-    type: 'video',
-    durationSec: Math.min(secs, MAX_SECONDS),
-    caption: `Video de ${Math.min(secs, MAX_SECONDS)}s grabado para Mina`,
-  };
-  triggerLevelHaptic(1);
-  rerender();
-}
-
 function renderPlayerMode(state) {
   const clip = state.walkieTalkie;
-  const duration = Math.min(clip.durationSec || MAX_SECONDS, MAX_SECONDS);
+  const duration = Math.min(clip.durationSec || MAX_VIDEO_SECONDS, MAX_VIDEO_SECONDS);
   const progressPct = Math.min(100, (playerElapsed / duration) * 100);
+
+  const mediaStage = clip.mediaUrl
+    ? clip.type === 'video'
+      ? `
+        <div class="walkie-media-frame">
+          <video
+            class="walkie-media-element"
+            data-walkie-player-video
+            src="${escapeHtml(clip.mediaUrl)}"
+            playsinline
+            loop
+            autoplay
+          ></video>
+        </div>
+      `
+      : `
+        <div class="walkie-media-frame">
+          <img
+            class="walkie-media-element"
+            src="${escapeHtml(clip.mediaUrl)}"
+            alt="Foto de ${escapeHtml(clip.sender)}"
+          />
+        </div>
+      `
+    : `
+      <div class="walkie-center-card">
+        <span class="walkie-media-pill">Sin cápsulas aún</span>
+        <p class="walkie-caption-large">Graba o toma la primera foto para tu pareja</p>
+      </div>
+    `;
 
   return `
     <div class="walkie-stage walkie-stage--${clip.themeVariant}">
@@ -147,16 +228,22 @@ function renderPlayerMode(state) {
 
         <div class="walkie-top__bar">
           <div class="walkie-sender-info">
-            <span class="walkie-sender-name">${clip.sender}</span>
+            <span class="walkie-sender-name">${escapeHtml(clip.sender)}</span>
             <span class="walkie-sender-meta" data-walkie-elapsed>
-              0:${String(Math.floor(playerElapsed)).padStart(2, '0')} / 0:${String(duration).padStart(2, '0')}
+              ${escapeHtml(clip.sentAt)} · ${clip.isFavorite ? 'Recuerdo guardado' : `Expira en ${clip.expiresInDays}d`}
             </span>
           </div>
 
           <div class="walkie-top__actions">
-            <button type="button" class="icon-btn" data-walkie-toggle-play aria-label="${playerPlaying ? 'Pausar' : 'Reproducir'}">
-              ${playerPlaying ? ICONS.pause : ICONS.play}
-            </button>
+            ${
+              clip.type === 'video' && clip.mediaUrl
+                ? `
+                  <button type="button" class="icon-btn" data-walkie-toggle-play aria-label="${playerPlaying ? 'Pausar' : 'Reproducir'}">
+                    ${playerPlaying ? ICONS.pause : ICONS.play}
+                  </button>
+                `
+                : ''
+            }
             <button type="button" class="icon-btn" data-close-overlay aria-label="Cerrar reproductor">
               ${ICONS.close}
             </button>
@@ -164,11 +251,7 @@ function renderPlayerMode(state) {
         </div>
       </div>
 
-      <div class="walkie-center-card">
-        <span class="walkie-media-pill">${clip.type === 'photo' ? 'Foto rápida' : 'Video · Máx 20s'}</span>
-        <p class="walkie-caption-large">${clip.caption}</p>
-        <span class="walkie-expiry">Auto-elimina en ${clip.expiresInDays} días salvo que lo guardes</span>
-      </div>
+      ${mediaStage}
 
       <div class="walkie-bottom-bar">
         <button
@@ -178,7 +261,7 @@ function renderPlayerMode(state) {
           aria-label="Enviar reacción rápida"
         >
           ${ICONS.heartFilled}
-          <span>${clip.reacted ? 'Reaccionado' : 'Reacción'}</span>
+          <span>${clip.reaction ? `Reacción ${escapeHtml(clip.reaction)}` : 'Reacción'}</span>
         </button>
 
         <button
@@ -188,7 +271,7 @@ function renderPlayerMode(state) {
           aria-pressed="${clip.isFavorite}"
         >
           ${clip.isFavorite ? ICONS.bookmarkFilled : ICONS.bookmark}
-          <span>${clip.isFavorite ? 'Recuerdo guardado' : 'Guardar recuerdo'}</span>
+          <span>${clip.isFavorite ? 'Guardado' : 'Guardar recuerdo'}</span>
         </button>
 
         <button
@@ -204,21 +287,46 @@ function renderPlayerMode(state) {
   `;
 }
 
-function renderCameraMode() {
+function renderCameraMode(state) {
   const circumference = 2 * Math.PI * 36;
   const ringOffset = isRecording
-    ? circumference * (1 - Math.min(1, recordElapsed / MAX_SECONDS))
+    ? circumference * (1 - Math.min(1, recordElapsed / MAX_VIDEO_SECONDS))
     : circumference;
+  const isUploading = Boolean(state.walkieTalkie.uploading);
 
-  const statusText = capturedClip
-    ? capturedClip.type === 'photo'
-      ? 'Foto lista para enviar'
-      : `Clip de ${capturedClip.durationSec}s listo`
-    : isRecording
-      ? `0:${String(Math.floor(recordElapsed)).padStart(2, '0')} / 0:20`
-      : cameraMode === 'photo'
-        ? 'Toca para capturar foto'
-        : 'Toca para grabar hasta 20s';
+  const statusText = isUploading
+    ? 'Subiendo a walkie-media...'
+    : capturedClip
+      ? `${capturedClip.mediaType === 'photo' ? 'Foto comprimida' : `Video ${capturedClip.durationSec}s`} · ${formatKb(capturedClip.sizeBytes)}`
+      : isRecording
+        ? `0:${String(Math.floor(recordElapsed)).padStart(2, '0')} / 0:20`
+        : cameraMode === 'photo'
+          ? 'Foto rápida (compresión < 250 KB)'
+          : 'Video rápido (límite 20s)';
+
+  const previewMarkup = capturedClip
+    ? `
+      <div class="walkie-media-frame walkie-media-frame--preview">
+        ${
+          capturedClip.mediaType === 'video'
+            ? `<video class="walkie-media-element" src="${escapeHtml(capturedClip.previewUrl)}" controls playsinline></video>`
+            : `<img class="walkie-media-element" src="${escapeHtml(capturedClip.previewUrl)}" alt="Vista previa capturada" />`
+        }
+      </div>
+    `
+    : cameraMode === 'video'
+      ? `
+        <div class="walkie-media-frame walkie-media-frame--live">
+          <video class="walkie-media-element" data-camera-live-video autoplay muted playsinline></video>
+          <div class="walkie-reticle ${isRecording ? 'is-recording' : ''}" aria-hidden="true"></div>
+        </div>
+      `
+      : `
+        <div class="walkie-camera-empty">
+          <div class="walkie-reticle" aria-hidden="true"></div>
+          <p class="walkie-camera-hint">Toca el obturador para tomar o elegir una foto</p>
+        </div>
+      `;
 
   return `
     <div class="walkie-stage walkie-stage--camera">
@@ -228,7 +336,7 @@ function renderCameraMode() {
         <div class="walkie-top__bar">
           <div class="walkie-sender-info">
             <span class="walkie-sender-name">Walkie-Talkie</span>
-            <span class="walkie-sender-meta" data-record-counter>${statusText}</span>
+            <span class="walkie-sender-meta" data-record-counter>${escapeHtml(statusText)}</span>
           </div>
 
           <button type="button" class="icon-btn" data-close-overlay aria-label="Cerrar cámara">
@@ -239,70 +347,70 @@ function renderCameraMode() {
         <div class="segmented-control walkie-mode-switch" role="tablist" aria-label="Modo de captura">
           <button
             type="button"
-            class="segmented-control__btn ${cameraMode === 'video' ? 'is-active' : ''}"
-            data-camera-mode="video"
-          >
-            Video (20s)
-          </button>
-          <button
-            type="button"
             class="segmented-control__btn ${cameraMode === 'photo' ? 'is-active' : ''}"
             data-camera-mode="photo"
           >
             Foto rápida
           </button>
+          <button
+            type="button"
+            class="segmented-control__btn ${cameraMode === 'video' ? 'is-active' : ''}"
+            data-camera-mode="video"
+          >
+            Video (20s)
+          </button>
         </div>
       </div>
 
       <div class="walkie-camera-preview">
-        ${
-          capturedClip
-            ? `
-              <div class="walkie-captured-badge">
-                ${ICONS.check}
-                <span>${capturedClip.caption}</span>
-              </div>
-            `
-            : `
-              <div class="walkie-reticle ${isRecording ? 'is-recording' : ''}" aria-hidden="true"></div>
-            `
-        }
+        ${previewMarkup}
       </div>
 
       <div class="walkie-camera-controls">
         ${
           capturedClip
             ? `
-              <button type="button" class="btn-secondary" data-camera-retake>
+              <button type="button" class="btn-secondary" data-camera-retake ${isUploading ? 'disabled' : ''}>
                 ${ICONS.refresh}
                 <span>Repetir</span>
               </button>
-              <button type="button" class="btn-primary walkie-send-btn" data-camera-send>
+              <button type="button" class="btn-primary walkie-send-btn" data-camera-send ${isUploading ? 'disabled' : ''}>
                 ${ICONS.send}
-                <span>Enviar</span>
+                <span>${isUploading ? 'Subiendo...' : 'Enviar'}</span>
               </button>
             `
             : `
-              <button
-                type="button"
-                class="shutter-btn ${isRecording ? 'is-recording' : ''}"
-                data-camera-shutter
-                aria-label="${isRecording ? 'Detener grabación' : 'Capturar'}"
-              >
-                <svg class="shutter-ring" viewBox="0 0 84 84" width="84" height="84" aria-hidden="true">
-                  <circle class="shutter-ring__bg" cx="42" cy="42" r="36" />
-                  <circle
-                    class="shutter-ring__progress"
-                    data-record-ring
-                    cx="42"
-                    cy="42"
-                    r="36"
-                    stroke-dasharray="${circumference}"
-                    stroke-dashoffset="${ringOffset}"
-                  />
-                </svg>
-                <span class="shutter-btn__core"></span>
-              </button>
+              <div class="walkie-shutter-wrap">
+                <button
+                  type="button"
+                  class="shutter-btn ${isRecording ? 'is-recording' : ''}"
+                  data-camera-shutter
+                  aria-label="${isRecording ? 'Detener grabación' : 'Capturar'}"
+                >
+                  <svg class="shutter-ring" viewBox="0 0 84 84" width="84" height="84" aria-hidden="true">
+                    <circle class="shutter-ring__bg" cx="42" cy="42" r="36" />
+                    <circle
+                      class="shutter-ring__progress"
+                      data-record-ring
+                      cx="42"
+                      cy="42"
+                      r="36"
+                      stroke-dasharray="${circumference}"
+                      stroke-dashoffset="${ringOffset}"
+                    />
+                  </svg>
+                  <span class="shutter-btn__core"></span>
+                </button>
+                ${
+                  cameraMode === 'video' && !isRecording
+                    ? `
+                      <button type="button" class="walkie-fallback-link" data-camera-pick-video>
+                        Elegir archivo de video
+                      </button>
+                    `
+                    : ''
+                }
+              </div>
             `
         }
       </div>
@@ -325,38 +433,41 @@ export function renderWalkieTalkieOverlay(state) {
       ${isOpen ? '' : 'aria-hidden="true"'}
     >
       <div class="modal-fullscreen walkie-modal">
-        ${isCamera ? renderCameraMode() : renderPlayerMode(state)}
+        ${isCamera ? renderCameraMode(state) : renderPlayerMode(state)}
       </div>
     </div>
   `;
 }
 
 export function bindWalkieTalkieEvents(container, rerender) {
-  container.addEventListener('click', (event) => {
+  container.addEventListener('click', async (event) => {
     const overlayEl = event.target.closest('[data-overlay="walkie"]');
     if (!overlayEl) return;
 
     if (event.target.closest('[data-close-overlay]')) {
-      stopTimers();
+      cleanupPlayer();
+      cleanupCamera();
       closeOverlay();
       return;
     }
 
     if (event.target.closest('[data-walkie-toggle-play]')) {
       playerPlaying = !playerPlaying;
-      if (playerPlaying) {
-        startPlayerLoop(container);
-      } else {
-        stopTimers();
+      const videoEl = container.querySelector('[data-walkie-player-video]');
+      if (videoEl) {
+        if (playerPlaying) videoEl.play().catch(() => {});
+        else videoEl.pause();
       }
+      if (playerPlaying) startPlayerLoop(container);
+      else cleanupPlayer();
       rerender();
       return;
     }
 
     if (event.target.closest('[data-walkie-react]')) {
       triggerLevelHaptic(2);
-      reactToWalkie();
-      showToast('Reacción enviada a Mina');
+      reactToWalkie('❤️');
+      showToast('Reacción ❤️ enviada');
       return;
     }
 
@@ -368,7 +479,7 @@ export function bindWalkieTalkieEvents(container, rerender) {
     }
 
     if (event.target.closest('[data-walkie-switch-camera]')) {
-      stopTimers();
+      cleanupPlayer();
       openOverlay('walkie-camera');
       return;
     }
@@ -376,37 +487,113 @@ export function bindWalkieTalkieEvents(container, rerender) {
     const modeBtn = event.target.closest('[data-camera-mode]');
     if (modeBtn) {
       if (isRecording) return;
-      cameraMode = modeBtn.dataset.cameraMode;
-      capturedClip = null;
-      triggerSelectionHaptic();
+      const nextMode = modeBtn.dataset.cameraMode;
+      if (nextMode !== cameraMode) {
+        cameraMode = nextMode;
+        revokeCapturedPreview();
+        capturedClip = null;
+        cleanupCamera();
+        triggerSelectionHaptic();
+        rerender();
+      }
+      return;
+    }
+
+    if (event.target.closest('[data-camera-pick-video]')) {
+      const picked = await pickVideoFile();
+      if (!picked) return;
+      cleanupCamera();
+      capturedClip = picked;
+      triggerLevelHaptic(1);
       rerender();
       return;
     }
 
     if (event.target.closest('[data-camera-shutter]')) {
       if (cameraMode === 'photo') {
-        triggerLevelHaptic(1);
-        capturedClip = {
-          type: 'photo',
-          durationSec: 5,
-          caption: 'Foto rápida capturada ahora',
-        };
-        rerender();
+        try {
+          const liveVideo = container.querySelector('[data-camera-live-video]');
+          const result = liveStream && liveVideo
+            ? await capturePhotoFromVideoElement(liveVideo)
+            : await capturePhoto();
+          if (!result) return;
+          cleanupCamera();
+          capturedClip = result;
+          triggerLevelHaptic(1);
+          rerender();
+        } catch (error) {
+          console.error('[walkie] Error capturando foto:', error);
+          showToast('No se pudo capturar la foto');
+        }
         return;
       }
 
-      if (isRecording) {
-        finishRecording(rerender);
-      } else {
-        triggerSelectionHaptic();
-        startRecordingLoop(container, rerender);
+      // Video mode (max 20s)
+      if (isRecording && activeRecorder) {
+        activeRecorder.stop();
+        return;
       }
+
+      if (!liveStream) {
+        liveStream = await requestCameraStream();
+      }
+
+      if (!liveStream) {
+        // Fallback si no hay cámara en PC
+        showToast('Sin cámara detectada · elige un video');
+        const picked = await pickVideoFile();
+        if (picked) {
+          capturedClip = picked;
+          rerender();
+        }
+        return;
+      }
+
+      attachLiveStreamToDom(container);
+      isRecording = true;
+      recordElapsed = 0;
+      triggerSelectionHaptic();
+      rerender();
+
+      activeRecorder = startVideoRecording(liveStream, {
+        maxSeconds: MAX_VIDEO_SECONDS,
+        onTick: (elapsed) => {
+          recordElapsed = elapsed;
+          const ring = container.querySelector('[data-record-ring]');
+          const counter = container.querySelector('[data-record-counter]');
+          if (ring) {
+            const circumference = 2 * Math.PI * 36;
+            const offset = circumference * (1 - Math.min(1, elapsed / MAX_VIDEO_SECONDS));
+            ring.style.strokeDashoffset = String(offset);
+          }
+          if (counter) {
+            counter.textContent = `0:${String(Math.floor(elapsed)).padStart(2, '0')} / 0:20`;
+          }
+        },
+        onComplete: (result) => {
+          activeRecorder = null;
+          isRecording = false;
+          cleanupCamera();
+          capturedClip = result;
+          triggerLevelHaptic(1);
+          rerender();
+        },
+        onError: (err) => {
+          console.error('[walkie] Error grabando video:', err);
+          activeRecorder = null;
+          isRecording = false;
+          showToast('Error al grabar video');
+          rerender();
+        },
+      });
       return;
     }
 
     if (event.target.closest('[data-camera-retake]')) {
+      revokeCapturedPreview();
       capturedClip = null;
       recordElapsed = 0;
+      streamAttempted = false;
       triggerSelectionHaptic();
       rerender();
       return;
@@ -414,11 +601,18 @@ export function bindWalkieTalkieEvents(container, rerender) {
 
     if (event.target.closest('[data-camera-send]')) {
       if (!capturedClip) return;
+      const toSend = capturedClip;
       triggerLevelHaptic(2);
-      sendWalkieClip(capturedClip);
-      capturedClip = null;
-      closeOverlay();
-      showToast('Cápsula enviada al Walkie-Talkie');
+
+      const res = await sendWalkieClip(toSend);
+      if (res?.ok) {
+        revokeCapturedPreview();
+        capturedClip = null;
+        closeOverlay();
+        showToast('Cápsula enviada al Walkie-Talkie');
+      } else {
+        showToast('Error al subir la cápsula');
+      }
     }
   });
 }

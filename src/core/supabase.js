@@ -436,10 +436,128 @@ export async function insertRoulettePlan({ title, modality, moodTags = [] }) {
   return { data: data ?? null, error: null };
 }
 
+const WALKIE_BUCKET = 'walkie-media';
+
+/**
+ * Sube un archivo foto/video al bucket público `walkie-media` bajo la ruta
+ * obligatoria `${coupleId}/${Date.now()}_${myId}.${ext}` (requerida por RLS).
+ */
+export async function uploadWalkieMedia({ blob, myId, ext, mimeType }) {
+  if (!supabase || !coupleId || !myId || !blob) {
+    console.error('[supabase] uploadWalkieMedia omitido por datos incompletos:', {
+      hasSupabase: Boolean(supabase),
+      coupleId,
+      myId,
+      hasBlob: Boolean(blob),
+    });
+    return { publicUrl: null, path: null, error: new Error('Missing upload parameters') };
+  }
+
+  const safeExt = String(ext || 'webp').replace(/[^a-z0-9]/gi, '').toLowerCase();
+  const path = `${coupleId}/${Date.now()}_${myId}.${safeExt}`;
+
+  const { error: uploadError } = await supabase.storage
+    .from(WALKIE_BUCKET)
+    .upload(path, blob, {
+      contentType: mimeType || blob.type || 'application/octet-stream',
+      cacheControl: '3600',
+      upsert: false,
+    });
+
+  if (uploadError) {
+    console.error('[supabase] Error subiendo archivo a walkie-media:', uploadError);
+    return { publicUrl: null, path: null, error: uploadError };
+  }
+
+  const { data: urlData } = supabase.storage.from(WALKIE_BUCKET).getPublicUrl(path);
+  return {
+    publicUrl: urlData?.publicUrl ?? null,
+    path,
+    error: null,
+  };
+}
+
+/**
+ * Inserta una nueva cápsula en `walkie_clips`.
+ */
+export async function insertWalkieClip({ senderId, mediaType, mediaUrl }) {
+  if (!supabase || !coupleId || !senderId || !mediaUrl) {
+    console.error('[supabase] insertWalkieClip omitido por datos incompletos:', {
+      coupleId,
+      senderId,
+      mediaUrl,
+    });
+    return { data: null, error: new Error('Missing walkie clip parameters') };
+  }
+
+  const { data, error } = await supabase
+    .from('walkie_clips')
+    .insert({
+      couple_id: coupleId,
+      sender_id: senderId,
+      media_type: mediaType === 'video' ? 'video' : 'photo',
+      media_url: mediaUrl,
+    })
+    .select('*')
+    .maybeSingle();
+
+  if (error) {
+    console.error('[supabase] Error insertando en walkie_clips:', error);
+    return { data: null, error };
+  }
+
+  return { data: data ?? null, error: null };
+}
+
+/**
+ * Obtiene el último clip no expirado (`expires_at > now()` o `is_favorite = true`) de la pareja.
+ */
+export async function fetchLatestWalkieClip() {
+  if (!supabase || !coupleId) return { data: null, error: null };
+
+  const nowIso = new Date().toISOString();
+  const { data, error } = await supabase
+    .from('walkie_clips')
+    .select('*')
+    .eq('couple_id', coupleId)
+    .or(`is_favorite.eq.true,expires_at.gt.${nowIso},expires_at.is.null`)
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (error) {
+    console.error('[supabase] Error leyendo walkie_clips:', error);
+    return { data: null, error };
+  }
+
+  return { data: data ?? null, error: null };
+}
+
+/**
+ * Actualiza `is_seen`, `is_favorite` o `reaction` en `walkie_clips`.
+ */
+export async function updateWalkieClip(clipId, patch) {
+  if (!supabase || !clipId || !patch) return { data: null, error: null };
+
+  const { data, error } = await supabase
+    .from('walkie_clips')
+    .update(patch)
+    .eq('id', clipId)
+    .select('*')
+    .maybeSingle();
+
+  if (error) {
+    console.error('[supabase] Error actualizando walkie_clips:', error);
+    return { data: null, error };
+  }
+
+  return { data: data ?? null, error: null };
+}
+
 /**
  * Suscribe canales Realtime dedicados por tabla (`profiles`, `miss_you_daily`,
- * `board_items` y `roulette_plans`) para garantizar la entrega fiable de eventos
- * con filtro `couple_id` en Supabase Realtime.
+ * `board_items`, `roulette_plans` y `walkie_clips`) para garantizar la entrega fiable
+ * de eventos con filtro `couple_id` en Supabase Realtime.
  * Devuelve una función de limpieza para cerrar todos los canales.
  */
 export function subscribeToCoupleRealtime({
@@ -447,6 +565,7 @@ export function subscribeToCoupleRealtime({
   onMissYouChange,
   onBoardInsert,
   onRoulettePlanInsert,
+  onWalkieChange,
   onStatusChange,
 }) {
   if (!supabase || !coupleId) {
@@ -544,7 +663,33 @@ export function subscribeToCoupleRealtime({
       if (err) console.error('[Realtime roulette_plans] Error:', err);
     });
 
-  const channels = [profilesChannel, missYouChannel, boardChannel, rouletteChannel];
+  const walkieChannel = supabase
+    .channel(`minmin-walkie-${suffix}`)
+    .on(
+      'postgres_changes',
+      {
+        event: '*',
+        schema: 'public',
+        table: 'walkie_clips',
+        filter,
+      },
+      (payload) => {
+        if (payload.new) {
+          onWalkieChange?.(payload.new, payload.eventType);
+        }
+      }
+    )
+    .subscribe((status, err) => {
+      if (err) console.error('[Realtime walkie_clips] Error:', err);
+    });
+
+  const channels = [
+    profilesChannel,
+    missYouChannel,
+    boardChannel,
+    rouletteChannel,
+    walkieChannel,
+  ];
 
   return () => {
     for (const ch of channels) {
