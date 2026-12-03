@@ -139,6 +139,15 @@ function pickFileFromInput({ accept, capture } = {}) {
  */
 export async function capturePhoto() {
   if (Capacitor.isNativePlatform()) {
+    try {
+      const status = await Camera.checkPermissions();
+      if (status.camera !== 'granted') {
+        await Camera.requestPermissions({ permissions: ['camera'] });
+      }
+    } catch (e) {
+      console.warn('[camera] Error pidiendo permisos de foto nativa:', e);
+    }
+
     const photo = await Camera.getPhoto({
       quality: 90,
       allowEditing: false,
@@ -180,6 +189,17 @@ export async function capturePhotoFromVideoElement(videoEl) {
  * Solicita acceso a la cámara web para el modo Video (20s).
  */
 export async function requestCameraStream() {
+  if (Capacitor.isNativePlatform()) {
+    try {
+      const status = await Camera.checkPermissions();
+      if (status.camera !== 'granted') {
+        await Camera.requestPermissions({ permissions: ['camera'] });
+      }
+    } catch (e) {
+      console.warn('[camera] Error pidiendo permisos de cámara nativa:', e);
+    }
+  }
+
   if (!navigator?.mediaDevices?.getUserMedia) {
     return null;
   }
@@ -193,13 +213,15 @@ export async function requestCameraStream() {
       },
       audio: true,
     });
-  } catch {
+  } catch (err1) {
+    console.warn('[camera] Error solicitando stream con audio, reintentando sin audio:', err1);
     try {
       return await navigator.mediaDevices.getUserMedia({
         video: { facingMode: 'user' },
         audio: false,
       });
-    } catch {
+    } catch (err2) {
+      console.error('[camera] Error solicitando stream de cámara:', err2);
       return null;
     }
   }

@@ -48,5 +48,15 @@
 	</array>
 	<key>UIViewControllerBasedStatusBarAppearance</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>Min-Min necesita acceso a la cámara para grabar y enviar fotos o videos rápidos en el Walkie-Talkie.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Min-Min necesita acceso al micrófono para grabar audio en tus videos del Walkie-Talkie.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Min-Min necesita acceso a tu galería para seleccionar fotos o videos y compartirlos con tu pareja.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Min-Min necesita permiso para guardar recuerdos en tu galería.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Min-Min usa tu ciudad actual solo cuando lo solicitas para sugerir planes presenciales cercanos en la Ruleta.</string>
 </dict>
 </plist>
