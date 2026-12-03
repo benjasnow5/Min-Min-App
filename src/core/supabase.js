@@ -216,6 +216,51 @@ export async function updateProfileStatus({ userId, displayName, status }) {
 }
 
 /**
+ * Guarda el token Push (FCM / APNs) en `profiles.push_token` para el usuario actual.
+ */
+export async function savePushToken(userId, token) {
+  if (!supabase || !userId || !token) return { data: null, error: null };
+
+  const { data, error } = await supabase
+    .from('profiles')
+    .update({
+      push_token: token,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', userId)
+    .select('id, push_token')
+    .maybeSingle();
+
+  if (error) {
+    console.error('[supabase] Error guardando push_token en profiles:', error);
+    return { data: null, error };
+  }
+
+  return { data: data ?? null, error: null };
+}
+
+/**
+ * Invoca la Edge Function `send-push` de forma no bloqueante y segura.
+ * El servidor valida `silent_mode` automáticamente antes de enviar la notificación.
+ */
+export async function triggerPushNotification({ receiverId, title, body, module }) {
+  if (!supabase || !receiverId) return;
+
+  try {
+    await supabase.functions.invoke('send-push', {
+      body: {
+        receiver_id: receiverId,
+        title,
+        body,
+        module,
+      },
+    });
+  } catch (error) {
+    console.warn('[supabase] Error invocando send-push:', error);
+  }
+}
+
+/**
  * Obtiene los registros de `miss_you_daily` del mes actual para la pareja.
  */
 export async function fetchMissYouDailyRows() {

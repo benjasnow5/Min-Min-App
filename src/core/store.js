@@ -1,4 +1,5 @@
 import { Preferences } from '@capacitor/preferences';
+import { initPushNotifications } from '../native/push.js';
 import {
   SUPABASE_ENV,
   fetchCoupleProfiles,
@@ -15,7 +16,9 @@ import {
   isSupabaseConfigured,
   resetQueuedSilentCount,
   resolveIdentityIds,
+  savePushToken,
   subscribeToCoupleRealtime,
+  triggerPushNotification,
   updateProfileStatus,
   updateWalkieClip,
   uploadWalkieMedia,
@@ -455,8 +458,11 @@ let mySentRow = null;
 let partnerSentRow = null;
 let myLastSentWalkie = null;
 let unsubscribeRealtime = null;
+let cleanupPush = null;
 let missYouSyncInFlight = false;
 let missYouSyncPending = false;
+let missYouPushTimer = null;
+let missYouPushBatchCount = 0;
 
 const initialMonth = buildMonthHeatmap([], 0);
 
@@ -886,11 +892,63 @@ async function flushMissYouSync() {
   }
 }
 
+function handlePushModuleNavigation(moduleName) {
+  switch (moduleName) {
+    case 'walkie':
+      dismissIncomingWalkieAlert();
+      openOverlay('walkie-player');
+      break;
+    case 'board':
+      openOverlay('board');
+      break;
+    case 'roulette':
+      openOverlay('roulette');
+      break;
+    case 'miss-you':
+      closeOverlay();
+      break;
+    default:
+      break;
+  }
+}
+
+async function setupPushForCurrentUser() {
+  if (cleanupPush) {
+    cleanupPush();
+    cleanupPush = null;
+  }
+
+  const userId = appState.device.myId;
+  if (!userId) return;
+
+  const result = await initPushNotifications(
+    async (token) => {
+      await savePushToken(userId, token);
+    },
+    (moduleName) => {
+      handlePushModuleNavigation(moduleName);
+    },
+    {
+      onForegroundNotification: (notification) => {
+        const text = notification?.title || notification?.body;
+        if (text) {
+          showToast(String(text));
+        }
+      },
+    }
+  );
+
+  cleanupPush = result?.cleanup ?? null;
+}
+
 async function connectSupabaseSync() {
   if (unsubscribeRealtime) {
     unsubscribeRealtime();
     unsubscribeRealtime = null;
   }
+
+  // Inicializar Push Notifications nativas una vez definido `myId` (no-op seguro en web)
+  setupPushForCurrentUser();
 
   if (!isSupabaseConfigured || !appState.device.role) {
     appState = {
@@ -1143,7 +1201,51 @@ export function showToast(message) {
 /* ============================================================================
  * Domain Actions (Optimistic UI + Background Sync)
  * ========================================================================== */
+function scheduleMissYouPush({ prevLevel, nextLevel, nextCount, amount }) {
+  const receiverId = appState.device.partnerId;
+  if (!isSupabaseConfigured || !receiverId) return;
+
+  missYouPushBatchCount += amount;
+
+  const sendBatch = () => {
+    if (missYouPushTimer) {
+      clearTimeout(missYouPushTimer);
+      missYouPushTimer = null;
+    }
+
+    const batch = missYouPushBatchCount;
+    if (batch <= 0) return;
+    missYouPushBatchCount = 0;
+
+    const levelMeta = getLevelMeta(appState.missYou.level);
+    const senderName = appState.me.name || 'Tu pareja';
+    const body =
+      batch === 1
+        ? `Te mandó 1 abrazo · ${levelMeta.title} (${appState.missYou.count} hoy)`
+        : `Te mandó ${batch} abrazos · ${levelMeta.title} (${appState.missYou.count} hoy)`;
+
+    triggerPushNotification({
+      receiverId,
+      title: `${senderName} te extraña`,
+      body,
+      module: 'miss-you',
+    });
+  };
+
+  // Si subió de nivel, disparar al instante; si no, agrupar tras 3s sin toques (anti-spam)
+  if (nextLevel > prevLevel) {
+    sendBatch();
+    return;
+  }
+
+  if (missYouPushTimer) {
+    clearTimeout(missYouPushTimer);
+  }
+  missYouPushTimer = setTimeout(sendBatch, 3000);
+}
+
 export function incrementMissYou(amount = 1) {
+  const prevLevel = appState.missYou.level;
   const nextCount = appState.missYou.count + amount;
   const nextLevel = getMissYouLevel(nextCount);
   const partnerMeta = getStatusMeta(appState.partner.status);
@@ -1174,8 +1276,9 @@ export function incrementMissYou(amount = 1) {
   syncSnapshotFromState();
   emitAppState();
 
-  // 2. Sincronización en segundo plano hacia Supabase (`miss_you_daily`)
+  // 2. Sincronización en segundo plano hacia Supabase (`miss_you_daily`) y Push anti-spam
   flushMissYouSync();
+  scheduleMissYouPush({ prevLevel, nextLevel, nextCount, amount });
 
   return {
     count: nextCount,
@@ -1462,6 +1565,14 @@ export async function sendWalkieClip({
     applyWalkieClipRow(data, { fromRealtime: false });
   }
 
+  // Push no bloqueante hacia la pareja
+  triggerPushNotification({
+    receiverId: appState.device.partnerId,
+    title: 'Nuevo Walkie-Talkie',
+    body: 'Te envió un momento nuevo',
+    module: 'walkie',
+  });
+
   appState = {
     ...appState,
     walkieTalkie: {
@@ -1492,7 +1603,7 @@ export function saveBoardNote(noteText) {
   syncSnapshotFromState();
   emitAppState();
 
-  // 2. Persistencia en Supabase (`board_items`)
+  // 2. Persistencia en Supabase (`board_items`) + Push no bloqueante
   if (isSupabaseConfigured && appState.device.myId) {
     insertBoardItem({
       authorId: appState.device.myId,
@@ -1501,7 +1612,14 @@ export function saveBoardNote(noteText) {
     }).then(({ error }) => {
       if (error) {
         console.error('[store] Error guardando nota en board_items:', error);
+        return;
       }
+      triggerPushNotification({
+        receiverId: appState.device.partnerId,
+        title: 'Pizarrón actualizado',
+        body: 'Dejó una nota o dibujo nuevo',
+        module: 'board',
+      });
     });
   }
 }
@@ -1523,7 +1641,7 @@ export function saveBoardDrawing(dataUrl) {
   syncSnapshotFromState();
   emitAppState();
 
-  // 2. Persistencia en Supabase (`board_items`)
+  // 2. Persistencia en Supabase (`board_items`) + Push no bloqueante
   if (isSupabaseConfigured && appState.device.myId) {
     insertBoardItem({
       authorId: appState.device.myId,
@@ -1532,7 +1650,14 @@ export function saveBoardDrawing(dataUrl) {
     }).then(({ error }) => {
       if (error) {
         console.error('[store] Error guardando dibujo en board_items:', error);
+        return;
       }
+      triggerPushNotification({
+        receiverId: appState.device.partnerId,
+        title: 'Pizarrón actualizado',
+        body: 'Dejó una nota o dibujo nuevo',
+        module: 'board',
+      });
     });
   }
 }
