@@ -1,0 +1,189 @@
+/*
+ * Modal — Historial Heatmap ("Te extraño")
+ * Coloreado estrictamente con --level-1 a --level-4.
+ */
+
+.heatmap-dialog {
+  width: 100%;
+  max-width: calc(var(--viewport-width) - var(--space-6));
+  background-color: var(--bg-surface);
+  border: var(--border-width) solid var(--border-subtle);
+  border-radius: var(--radius-xl);
+  padding: var(--space-5);
+  box-shadow: var(--shadow-card);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  transform: scale(0.95);
+  transition: transform var(--duration-normal) var(--ease-out);
+}
+
+.overlay-backdrop.is-open .heatmap-dialog {
+  transform: scale(1);
+}
+
+.heatmap-dialog__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.heatmap-dialog__title {
+  font-family: var(--font-display);
+  font-size: var(--text-xl);
+  font-weight: var(--weight-bold);
+  letter-spacing: var(--tracking-tight);
+  margin-top: var(--space-1);
+}
+
+.heatmap-stats {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: var(--space-3);
+}
+
+.heatmap-stat {
+  background-color: var(--bg-surface-elevated);
+  border: var(--border-width) solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.heatmap-stat__value {
+  font-family: var(--font-display);
+  font-size: var(--text-xl);
+  font-weight: var(--weight-extrabold);
+  line-height: var(--leading-none);
+  font-variant-numeric: tabular-nums;
+}
+
+.heatmap-stat__label {
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+
+.heatmap-grid-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.heatmap-weekdays,
+.heatmap-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: var(--space-2);
+}
+
+.heatmap-weekday {
+  text-align: center;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  color: var(--text-secondary);
+}
+
+.heatmap-blank {
+  aspect-ratio: 1 / 1;
+}
+
+.heatmap-cell {
+  aspect-ratio: 1 / 1;
+  min-height: 36px;
+  border-radius: var(--radius-xs);
+  font-family: var(--font-display);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-bold);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: var(--border-width) solid transparent;
+  transition: transform var(--duration-fast) var(--ease-out);
+}
+
+.heatmap-cell:active {
+  transform: scale(0.92);
+}
+
+.heatmap-cell.is-selected {
+  border-color: var(--text-primary);
+}
+
+.heatmap-cell.is-today {
+  box-shadow: inset 0 0 0 1px var(--text-primary);
+}
+
+.heatmap-cell--lvl-0 {
+  background-color: var(--bg-surface-elevated);
+  color: var(--text-secondary);
+}
+
+.heatmap-cell--lvl-1 {
+  background-color: var(--level-1);
+  color: var(--text-on-bright);
+}
+
+.heatmap-cell--lvl-2 {
+  background-color: var(--level-2);
+  color: var(--text-on-bright);
+}
+
+.heatmap-cell--lvl-3 {
+  background-color: var(--level-3);
+  color: var(--text-on-accent);
+}
+
+.heatmap-cell--lvl-4 {
+  background-color: var(--level-4);
+  color: var(--text-on-accent);
+}
+
+.heatmap-detail {
+  background-color: var(--bg-surface-elevated);
+  border: var(--border-width) solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: var(--space-3) var(--space-4);
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.heatmap-detail__dot {
+  width: 10px;
+  height: 10px;
+  border-radius: var(--radius-full);
+  background-color: var(--det-color);
+  flex-shrink: 0;
+}
+
+.heatmap-detail__day {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+}
+
+.heatmap-detail__level {
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+
+.heatmap-legend {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+.heatmap-legend__text {
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+
+.heatmap-legend__swatch {
+  width: 14px;
+  height: 14px;
+  border-radius: var(--space-1);
+}

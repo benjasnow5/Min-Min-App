@@ -6,15 +6,162 @@
  */
 
 :root {
-  /* Colors */
+  /* =========================================================================
+   * 1. Mandatory Core Color Tokens
+   * ========================================================================= */
+  /* Surfaces */
+  --bg-canvas: #111112;
+  --bg-surface: #1C1C1E;
+  --bg-surface-elevated: #27272A;
+  --border-subtle: #39393A;
 
-  /* Typography */
+  /* Text */
+  --text-primary: #F5F5F7;
+  --text-secondary: #A1A1AA;
 
-  /* Spacing */
+  /* Primary Accent */
+  --accent-primary: #E6531E;
 
-  /* Radii */
+  /* "Te extraño" Levels */
+  --level-1: #F59E0B;
+  --level-2: #F97316;
+  --level-3: #E6531E;
+  --level-4: #FF2E63;
 
-  /* Elevation / Shadows */
+  /* Mood Statuses */
+  --status-alegre: #43F057;
+  --status-triste: #60A5FA;
+  --status-carino: #F472B6;
+  --status-ocupado: #FBBF24;
+  --status-concentrado: #A78BFA;
+  --status-malhumor: #EF4444;
 
-  /* Motion */
+  /* =========================================================================
+   * 2. Derived Surface, Overlay & Tint Tokens
+   * ========================================================================= */
+  --bg-backdrop: rgba(10, 10, 11, 0.78);
+  --bg-scrim-top: rgba(17, 17, 18, 0.88);
+  --bg-scrim-bottom: rgba(17, 17, 18, 0.94);
+  --bg-glass: rgba(28, 28, 30, 0.82);
+  --bg-desktop-stage: #09090A;
+  --border-strong: rgba(245, 245, 247, 0.16);
+  --border-hairline: rgba(245, 245, 247, 0.08);
+  --text-on-accent: #FFFFFF;
+  --text-on-bright: #111112;
+
+  /* Accent & Level Soft Tints */
+  --accent-soft: rgba(230, 83, 30, 0.16);
+  --accent-border: rgba(230, 83, 30, 0.42);
+  --level-1-soft: rgba(245, 158, 11, 0.16);
+  --level-2-soft: rgba(249, 115, 22, 0.18);
+  --level-3-soft: rgba(230, 83, 30, 0.2);
+  --level-4-soft: rgba(255, 46, 99, 0.22);
+
+  /* Status Soft Tints */
+  --status-alegre-soft: rgba(67, 240, 87, 0.14);
+  --status-triste-soft: rgba(96, 165, 250, 0.16);
+  --status-carino-soft: rgba(244, 114, 182, 0.16);
+  --status-ocupado-soft: rgba(251, 191, 36, 0.15);
+  --status-concentrado-soft: rgba(167, 139, 250, 0.16);
+  --status-malhumor-soft: rgba(239, 68, 68, 0.16);
+
+  /* Board Drawing Ink Palette */
+  --ink-light: #F5F5F7;
+  --ink-accent: #E6531E;
+  --ink-pink: #F472B6;
+  --ink-amber: #FBBF24;
+
+  /* =========================================================================
+   * 3. Typography
+   * ========================================================================= */
+  --font-display: 'Host Grotesk', 'Clash Grotesk', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-body: 'DM Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: ui-monospace, 'SFMono-Regular', Menlo, Monaco, Consolas, monospace;
+
+  --text-xs: 0.75rem;      /* 12px */
+  --text-sm: 0.8125rem;    /* 13px */
+  --text-base: 0.9375rem;  /* 15px */
+  --text-md: 1.0625rem;    /* 17px */
+  --text-lg: 1.25rem;      /* 20px */
+  --text-xl: 1.5rem;       /* 24px */
+  --text-2xl: 2.25rem;     /* 36px */
+  --text-hero: 3.25rem;    /* 52px */
+
+  --leading-none: 1;
+  --leading-tight: 1.15;
+  --leading-snug: 1.3;
+  --leading-normal: 1.45;
+
+  --tracking-tight: -0.03em;
+  --tracking-normal: -0.005em;
+  --tracking-wide: 0.06em;
+
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+  --weight-extrabold: 800;
+
+  /* =========================================================================
+   * 4. Spacing & Layout
+   * ========================================================================= */
+  --space-0: 0px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-7: 28px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+
+  --viewport-width: 390px;
+  --viewport-min-height: 844px;
+  --safe-top: max(48px, env(safe-area-inset-top));
+  --safe-bottom: max(34px, env(safe-area-inset-bottom));
+  --touch-min: 44px;
+
+  /* =========================================================================
+   * 5. Radii
+   * ========================================================================= */
+  --radius-xs: 8px;
+  --radius-sm: 12px;
+  --radius-md: 16px;
+  --radius-lg: 20px;
+  --radius-xl: 24px;
+  --radius-2xl: 28px;
+  --radius-full: 9999px;
+
+  /* =========================================================================
+   * 6. Elevation, Borders & Glows
+   * ========================================================================= */
+  --border-width: 1px;
+  --shadow-card: 0 8px 24px rgba(0, 0, 0, 0.28);
+  --shadow-sheet: 0 -12px 40px rgba(0, 0, 0, 0.55);
+  --shadow-device: 0 24px 80px rgba(0, 0, 0, 0.65);
+  --glow-level-1: 0 0 24px rgba(245, 158, 11, 0.24);
+  --glow-level-2: 0 0 28px rgba(249, 115, 22, 0.30);
+  --glow-level-3: 0 0 34px rgba(230, 83, 30, 0.38);
+  --glow-level-4: 0 0 44px rgba(255, 46, 99, 0.52), 0 0 16px rgba(255, 46, 99, 0.36);
+
+  /* =========================================================================
+   * 7. Motion & Z-Index
+   * ========================================================================= */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ease-wheel: cubic-bezier(0.15, 0.88, 0.2, 1);
+
+  --duration-fast: 140ms;
+  --duration-normal: 240ms;
+  --duration-slow: 380ms;
+  --duration-wheel: 3400ms;
+
+  --z-base: 1;
+  --z-sticky: 20;
+  --z-sheet: 40;
+  --z-modal: 60;
+  --z-dev: 80;
+  --z-toast: 100;
 }

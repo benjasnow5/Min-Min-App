@@ -6,9 +6,15 @@ dist/
 
 # Archivos locales de Android (cambian por equipo)
 android/.gradle/
+android/.idea/
+android/gradle/gradle-daemon-jvm.properties
 android/local.properties
 android/app/build/
 android/build/
+android/app/google-services.json
+
+# Supabase CLI local
+supabase/.temp/
 
 # Archivos locales de iOS
 ios/App/Pods/
@@ -18,3 +24,4 @@ ios/DerivedData/
 # Sistema operativo
 .DS_Store
 Thumbs.db
+supabase/.temp/
