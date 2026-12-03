@@ -2,6 +2,7 @@ import { Preferences } from '@capacitor/preferences';
 import { initPushNotifications } from '../native/push.js';
 import {
   SUPABASE_ENV,
+  fetchAISurprisePlans as invokeAISurprisePlans,
   fetchCoupleProfiles,
   fetchLatestBoardItem,
   fetchLatestWalkieClip,
@@ -19,6 +20,7 @@ import {
   savePushToken,
   subscribeToCoupleRealtime,
   triggerPushNotification,
+  updateProfilePreferences,
   updateProfileStatus,
   updateWalkieClip,
   uploadWalkieMedia,
@@ -279,77 +281,6 @@ function normalizePlanRow(row) {
   };
 }
 
-export const AI_SURPRISE_PLANS = Object.freeze({
-  distancia_calm: [
-    {
-      title: 'Audio-carta de 2 minutos + vela encendida',
-      reason: 'Cero presión, ideal para bajar revoluciones juntos.',
-      tag: 'Calma · 15 min',
-    },
-    {
-      title: 'Tour virtual por una cafetería en Tokio',
-      reason: 'Ambiente lo-fi suave mientras conversan despacio.',
-      tag: 'Suave · 30 min',
-    },
-    {
-      title: 'Dibujarse un retrato rápido de 60 segundos',
-      reason: 'Saca una sonrisa ligera sin requerir energía alta.',
-      tag: 'Ligero · 20 min',
-    },
-  ],
-  distancia_active: [
-    {
-      title: 'Reto de desayuno sorpresa por delivery',
-      reason: 'Cada uno elige el antojo del otro sin avisar.',
-      tag: 'Sorpresa · 40 min',
-    },
-    {
-      title: 'Noche de cortos animados y votación',
-      reason: 'Tres cortos de 10 min con puntaje propio.',
-      tag: 'Dinámico · 50 min',
-    },
-    {
-      title: 'Planear el próximo fin de semana en 3 pines',
-      reason: 'Emoción compartida mirando su próximo encuentro.',
-      tag: 'Ilusión · 25 min',
-    },
-  ],
-  presencial_calm: [
-    {
-      title: 'Siesta compartida con lluvia de fondo',
-      reason: 'Presencia pura sin agenda ni ruido.',
-      tag: 'Refugio · 1h',
-    },
-    {
-      title: 'Panadería de barrio + banca al sol',
-      reason: 'Plan corto, rico y sin multitudes.',
-      tag: 'Suave · 45 min',
-    },
-    {
-      title: 'Masaje de hombros + playlist acústica',
-      reason: 'Recarga directa cuando el día estuvo pesado.',
-      tag: 'Cuidado · 30 min',
-    },
-  ],
-  presencial_active: [
-    {
-      title: 'Ruta de 3 cafés de especialidad',
-      reason: 'Caminar, probar y calificar el mejor espresso.',
-      tag: 'Exploración · 2h',
-    },
-    {
-      title: 'Tarde de arcade o boliche retro',
-      reason: 'Competencia sana y risas garantizadas.',
-      tag: 'Energía · 1.5h',
-    },
-    {
-      title: 'Mirador al atardecer con termo de chocolate',
-      reason: 'Cierre memorable para celebrar que están cerca.',
-      tag: 'Especial · 1.5h',
-    },
-  ],
-});
-
 /* ============================================================================
  * Storage Layer (@capacitor/preferences + in-memory cache)
  * ========================================================================== */
@@ -486,6 +417,7 @@ let appState = {
     initials: 'P',
     status: 'alegre',
     silentMode: false,
+    preferences: {},
     updatedAt: null,
     lastActive: 'sin registro',
   },
@@ -493,6 +425,7 @@ let appState = {
     name: 'Tú',
     status: 'alegre',
     silentMode: false,
+    preferences: {},
   },
   missYou: {
     count: 0,
@@ -601,6 +534,9 @@ function applyProfileRow(row, { notifySilentRelease = false } = {}) {
     };
   }
 
+  const rowPreferences =
+    row.preferences && typeof row.preferences === 'object' ? row.preferences : undefined;
+
   if (partnerId && row.id === partnerId) {
     const wasSilent = appState.partner.silentMode;
     const nextName = rowName || appState.partner.name;
@@ -613,6 +549,7 @@ function applyProfileRow(row, { notifySilentRelease = false } = {}) {
         initials: getInitials(nextName, appState.partner.initials),
         status: validStatus ?? appState.partner.status,
         silentMode,
+        preferences: rowPreferences ?? appState.partner.preferences,
         updatedAt,
         lastActive: formatRelativeTime(updatedAt),
       },
@@ -653,6 +590,7 @@ function applyProfileRow(row, { notifySilentRelease = false } = {}) {
         name: rowName || appState.me.name,
         status: validStatus ?? appState.me.status,
         silentMode,
+        preferences: rowPreferences ?? appState.me.preferences,
       },
     };
     emitAppState();
@@ -1673,7 +1611,41 @@ export function setRouletteModality(modality) {
   emitAppState();
 }
 
-export async function addRoulettePlan({ title, modality, moodTags = [] }) {
+export async function updateMyPreferences(preferencesObj) {
+  const safePrefs =
+    preferencesObj && typeof preferencesObj === 'object' ? preferencesObj : {};
+
+  // 1. UI Optimista
+  appState = {
+    ...appState,
+    me: {
+      ...appState.me,
+      preferences: safePrefs,
+    },
+  };
+  emitAppState();
+
+  // 2. Persistencia en Supabase (`profiles.preferences`)
+  if (isSupabaseConfigured && appState.device.myId) {
+    const { error } = await updateProfilePreferences(appState.device.myId, safePrefs);
+    if (error) {
+      return { ok: false, error };
+    }
+  }
+
+  return { ok: true, preferences: safePrefs };
+}
+
+export async function fetchAISurprisePlans(modality) {
+  return invokeAISurprisePlans(modality || appState.roulette.modality);
+}
+
+export async function addRoulettePlan({
+  title,
+  modality,
+  moodTags = [],
+  isAiGenerated = false,
+}) {
   const cleanTitle = String(title || '').trim();
   if (!cleanTitle) return null;
 
@@ -1683,7 +1655,7 @@ export async function addRoulettePlan({ title, modality, moodTags = [] }) {
     title: cleanTitle,
     modality: safeModality,
     moodTags,
-    isAiGenerated: false,
+    isAiGenerated: Boolean(isAiGenerated),
     createdAt: new Date().toISOString(),
   };
 
@@ -1704,6 +1676,7 @@ export async function addRoulettePlan({ title, modality, moodTags = [] }) {
       title: cleanTitle,
       modality: safeModality,
       moodTags,
+      isAiGenerated: Boolean(isAiGenerated),
     });
     if (data) {
       applyRoulettePlanInsert(data);

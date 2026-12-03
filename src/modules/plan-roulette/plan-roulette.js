@@ -1,25 +1,60 @@
 import './plan-roulette.css';
 import { ICONS } from '../../core/icons.js';
 import {
-  AI_SURPRISE_PLANS,
   STATUS_CATALOG,
   acceptRoulettePlan,
   addRoulettePlan,
   closeOverlay,
+  fetchAISurprisePlans,
   getAppState,
   getStatusMeta,
   setRouletteModality,
   showToast,
+  updateMyPreferences,
 } from '../../core/store.js';
 import { triggerLevelHaptic, triggerSelectionHaptic } from '../../native/haptics.js';
+
+const PRESET_INTERESTS = [
+  'Cafeterías',
+  'Museos',
+  'Cine/Series',
+  'Videojuegos',
+  'Cocinar',
+  'Aire libre',
+  'Conciertos',
+  'Juegos de mesa',
+];
+
+const BUDGET_OPTIONS = ['Bajo', 'Medio', 'Flexible'];
 
 let wheelRotation = 0;
 let isSpinning = false;
 let resultPlan = null;
-let showAiSuggestions = false;
+
+// AI Surprise state
+let aiLoading = false;
+let aiPlans = [];
+let aiSavedIndices = new Set();
+
+// Add Plan form state
 let showAddForm = false;
 let newPlanTitle = '';
 let newPlanMoods = [];
+
+// Preferences setup / edit state
+let prefsEditorOpen = false;
+let prefsSkippedSession = false;
+let prefsDraftInitialized = false;
+let locatingCity = false;
+let savingPrefs = false;
+let customInterestInput = '';
+let prefsDraft = {
+  city: '',
+  interests: [],
+  favorite_food: '',
+  budget: 'Medio',
+  avoid: '',
+};
 
 function escapeHtml(value) {
   return String(value ?? '')
@@ -27,6 +62,69 @@ function escapeHtml(value) {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
+}
+
+function hasUserPreferences(prefs) {
+  if (!prefs || typeof prefs !== 'object') return false;
+  return Boolean(
+    (typeof prefs.city === 'string' && prefs.city.trim()) ||
+      (Array.isArray(prefs.interests) && prefs.interests.length > 0) ||
+      (typeof prefs.favorite_food === 'string' && prefs.favorite_food.trim()) ||
+      (typeof prefs.budget === 'string' && prefs.budget.trim()) ||
+      (typeof prefs.avoid === 'string' && prefs.avoid.trim())
+  );
+}
+
+function hydratePrefsDraftFromState(state) {
+  const saved = state.me.preferences || {};
+  prefsDraft = {
+    city: typeof saved.city === 'string' ? saved.city : '',
+    interests: Array.isArray(saved.interests) ? [...saved.interests] : [],
+    favorite_food: typeof saved.favorite_food === 'string' ? saved.favorite_food : '',
+    budget: BUDGET_OPTIONS.includes(saved.budget) ? saved.budget : 'Medio',
+    avoid: typeof saved.avoid === 'string' ? saved.avoid : '',
+  };
+  customInterestInput = '';
+  prefsDraftInitialized = true;
+}
+
+/**
+ * Detecta la ciudad actual usando geolocalización del navegador + BigDataCloud reverse geocode.
+ * Retorna `"${city}, ${principalSubdivision}"` o `null` de forma silenciosa si se niega el permiso.
+ */
+export async function detectCurrentCity() {
+  if (typeof navigator === 'undefined' || !navigator.geolocation) {
+    return null;
+  }
+
+  try {
+    const coords = await new Promise((resolve, reject) => {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => resolve(pos.coords),
+        (err) => reject(err),
+        { enableHighAccuracy: false, timeout: 8000, maximumAge: 300000 }
+      );
+    });
+
+    const lat = coords.latitude;
+    const lon = coords.longitude;
+    const url = `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${encodeURIComponent(
+      lat
+    )}&longitude=${encodeURIComponent(lon)}&localityLanguage=es`;
+
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    const data = await res.json();
+
+    const city = String(data?.city || data?.locality || '').trim();
+    const subdivision = String(data?.principalSubdivision || '').trim();
+    if (city && subdivision && city !== subdivision) {
+      return `${city}, ${subdivision}`;
+    }
+    return city || subdivision || null;
+  } catch {
+    return null;
+  }
 }
 
 function getSliceShortLabel(plan) {
@@ -52,9 +150,7 @@ function getFilteredPool(state) {
   const myStatus = state.me.status;
   const partnerMeta = getStatusMeta(partnerStatus);
   const myMeta = getStatusMeta(myStatus);
-  const calmNeeded = partnerMeta.calmPriority || myMeta.calmPriority;
 
-  // Consumimos estrictamente los planes de `roulette_plans`
   const sourcePlans = state.roulette.plans.filter((p) => p.modality === modality);
 
   const activeMoods = new Set([partnerStatus, myStatus]);
@@ -68,7 +164,6 @@ function getFilteredPool(state) {
     };
   });
 
-  // Ordenar poniendo primero los que coinciden con el estado de ambos
   prioritized.sort((a, b) => b.matchCount - a.matchCount);
 
   const matchingCount = prioritized.filter((p) => p.matchCount > 0).length;
@@ -79,14 +174,8 @@ function getFilteredPool(state) {
 
   return {
     plans: prioritized,
-    calmNeeded,
     contextLabel,
   };
-}
-
-function getAiIdeas(state, calmNeeded) {
-  const key = `${state.roulette.modality}_${calmNeeded ? 'calm' : 'active'}`;
-  return AI_SURPRISE_PLANS[key] ?? AI_SURPRISE_PLANS.distancia_calm;
 }
 
 function buildWheelSvg(plans) {
@@ -163,6 +252,130 @@ function buildWheelSvg(plans) {
   `;
 }
 
+function renderPreferencesSetupView(state, isFirstTime) {
+  const allInterests = Array.from(new Set([...PRESET_INTERESTS, ...prefsDraft.interests]));
+
+  const interestChips = allInterests
+    .map((label) => {
+      const active = prefsDraft.interests.includes(label);
+      return `
+        <button
+          type="button"
+          class="prefs-chip ${active ? 'is-active' : ''}"
+          data-prefs-interest="${escapeHtml(label)}"
+          aria-pressed="${active}"
+        >
+          ${escapeHtml(label)}
+        </button>
+      `;
+    })
+    .join('');
+
+  const budgetButtons = BUDGET_OPTIONS.map((option) => {
+    const active = prefsDraft.budget === option;
+    return `
+      <button
+        type="button"
+        class="prefs-budget-btn ${active ? 'is-active' : ''}"
+        data-prefs-budget="${option}"
+        aria-pressed="${active}"
+      >
+        ${option}
+      </button>
+    `;
+  }).join('');
+
+  return `
+    <form class="prefs-setup-form" data-prefs-form>
+      <div class="prefs-setup__intro">
+        <p class="card-eyebrow">${isFirstTime ? 'Personalización rápida' : 'Mis gustos'}</p>
+        <h3 class="prefs-setup__title">Afina tus recomendaciones IA</h3>
+        <p class="prefs-setup__sub">
+          Usaremos tu ciudad y gustos para sugerir planes reales adaptados a ambos.
+        </p>
+      </div>
+
+      <div class="prefs-field">
+        <label for="prefs-city-input" class="prefs-label">Ciudad</label>
+        <div class="prefs-city-row">
+          <input
+            id="prefs-city-input"
+            type="text"
+            class="add-plan-input"
+            placeholder="Ej. Ciudad de México, CDMX"
+            value="${escapeHtml(prefsDraft.city)}"
+            data-prefs-input="city"
+          />
+          <button
+            type="button"
+            class="btn-secondary prefs-locate-btn"
+            data-prefs-locate
+            ${locatingCity ? 'disabled' : ''}
+          >
+            ${locatingCity ? 'Ubicando...' : 'Usar mi ubicación'}
+          </button>
+        </div>
+      </div>
+
+      <div class="prefs-field">
+        <span class="prefs-label">Intereses</span>
+        <div class="prefs-chips-wrap">${interestChips}</div>
+        <div class="prefs-custom-row">
+          <input
+            type="text"
+            class="add-plan-input"
+            maxlength="32"
+            placeholder="Otro interés..."
+            value="${escapeHtml(customInterestInput)}"
+            data-prefs-custom-interest
+          />
+          <button type="button" class="btn-secondary prefs-add-interest-btn" data-prefs-add-interest>
+            Añadir
+          </button>
+        </div>
+      </div>
+
+      <div class="prefs-field">
+        <label for="prefs-food-input" class="prefs-label">Comida favorita</label>
+        <input
+          id="prefs-food-input"
+          type="text"
+          class="add-plan-input"
+          placeholder="Ej. ramen, tacos, sushi, pan dulce"
+          value="${escapeHtml(prefsDraft.favorite_food)}"
+          data-prefs-input="favorite_food"
+        />
+      </div>
+
+      <div class="prefs-field">
+        <span class="prefs-label">Presupuesto</span>
+        <div class="prefs-budget-row">${budgetButtons}</div>
+      </div>
+
+      <div class="prefs-field">
+        <label for="prefs-avoid-input" class="prefs-label">Evitar (opcional)</label>
+        <input
+          id="prefs-avoid-input"
+          type="text"
+          class="add-plan-input"
+          placeholder="Ej. lugares muy ruidosos, terror..."
+          value="${escapeHtml(prefsDraft.avoid)}"
+          data-prefs-input="avoid"
+        />
+      </div>
+
+      <div class="prefs-actions">
+        <button type="button" class="btn-secondary" data-prefs-cancel>
+          ${isFirstTime ? 'Ahora no' : 'Volver'}
+        </button>
+        <button type="submit" class="btn-primary" ${savingPrefs ? 'disabled' : ''}>
+          ${savingPrefs ? 'Guardando...' : 'Guardar gustos'}
+        </button>
+      </div>
+    </form>
+  `;
+}
+
 function renderAddPlanForm(state) {
   if (!showAddForm) return '';
 
@@ -206,26 +419,52 @@ function renderAddPlanForm(state) {
   `;
 }
 
+function renderAiCards() {
+  if (!aiPlans.length) return '';
+
+  const cards = aiPlans
+    .map((idea, idx) => {
+      const isSaved = aiSavedIndices.has(idx);
+      return `
+        <article class="ai-idea-card">
+          <div class="ai-idea-card__top">
+            <span class="ai-idea-card__tag">IA · ${escapeHtml(idea.estimated_time || '1 h')}</span>
+            <button type="button" class="ai-idea-card__pick-btn" data-pick-ai="${idx}">
+              Elegir
+            </button>
+          </div>
+          <p class="ai-idea-card__title">${escapeHtml(idea.title)}</p>
+          <p class="ai-idea-card__reason">${escapeHtml(idea.description)}</p>
+          <div class="ai-idea-card__footer">
+            <button
+              type="button"
+              class="ai-save-btn ${isSaved ? 'is-saved' : ''}"
+              data-save-ai="${idx}"
+              ${isSaved ? 'disabled' : ''}
+            >
+              ${isSaved ? ICONS.check : ICONS.plus}
+              <span>${isSaved ? 'Guardado en ruleta' : 'Guardar en ruleta'}</span>
+            </button>
+          </div>
+        </article>
+      `;
+    })
+    .join('');
+
+  return `<div class="ai-ideas-list" aria-live="polite">${cards}</div>`;
+}
+
 export function renderPlanRouletteModal(state) {
   const isOpen = state.ui.activeOverlay === 'roulette';
   const modality = state.roulette.modality;
-  const { plans, calmNeeded, contextLabel } = getFilteredPool(state);
-  const aiIdeas = getAiIdeas(state, calmNeeded);
+  const { plans, contextLabel } = getFilteredPool(state);
 
-  const aiCardsMarkup = aiIdeas
-    .map(
-      (idea, idx) => `
-        <button type="button" class="ai-idea-card" data-pick-ai="${idx}">
-          <div class="ai-idea-card__top">
-            <span class="ai-idea-card__tag">${escapeHtml(idea.tag)}</span>
-            <span class="ai-idea-card__pick">Elegir</span>
-          </div>
-          <p class="ai-idea-card__title">${escapeHtml(idea.title)}</p>
-          <p class="ai-idea-card__reason">${escapeHtml(idea.reason)}</p>
-        </button>
-      `
-    )
-    .join('');
+  const hasPrefs = hasUserPreferences(state.me.preferences);
+  const showingPrefs = isOpen && (prefsEditorOpen || (!hasPrefs && !prefsSkippedSession));
+
+  if (showingPrefs && !prefsDraftInitialized) {
+    hydratePrefsDraftFromState(state);
+  }
 
   return `
     <div
@@ -242,114 +481,133 @@ export function renderPlanRouletteModal(state) {
             <p class="card-eyebrow">Planes inteligentes</p>
             <h2 id="roulette-modal-title" class="roulette-modal__title">Ruleta de planes</h2>
           </div>
-          <button type="button" class="icon-btn" data-close-overlay aria-label="Cerrar ruleta de planes">
-            ${ICONS.close}
-          </button>
-        </div>
 
-        <div class="segmented-control" role="tablist" aria-label="Modalidad de plan">
-          <button
-            type="button"
-            class="segmented-control__btn ${modality === 'distancia' ? 'is-active' : ''}"
-            data-roulette-modality="distancia"
-            role="tab"
-            aria-selected="${modality === 'distancia'}"
-          >
-            A distancia
-          </button>
-          <button
-            type="button"
-            class="segmented-control__btn ${modality === 'presencial' ? 'is-active' : ''}"
-            data-roulette-modality="presencial"
-            role="tab"
-            aria-selected="${modality === 'presencial'}"
-          >
-            Presencial
-          </button>
-        </div>
-
-        <div class="roulette-context-row">
-          <div class="roulette-context-pill">
-            <span class="roulette-context-pill__dot" aria-hidden="true"></span>
-            <span>${escapeHtml(contextLabel)}</span>
-          </div>
-          <button
-            type="button"
-            class="add-plan-trigger ${showAddForm ? 'is-active' : ''}"
-            data-toggle-add-plan
-            aria-label="Agregar nuevo plan"
-          >
-            ${ICONS.plus}
-          </button>
-        </div>
-
-        <div class="roulette-scroll-body">
-          ${renderAddPlanForm(state)}
-
-          ${
-            resultPlan
-              ? `
-                <section class="roulette-result-card" aria-live="polite">
-                  <span class="roulette-result-card__badge">Plan elegido · ${escapeHtml(resultPlan.tag || 'Recomendado')}</span>
-                  <h3 class="roulette-result-card__title">${escapeHtml(resultPlan.title)}</h3>
-                  ${
-                    resultPlan.reason
-                      ? `<p class="roulette-result-card__reason">${escapeHtml(resultPlan.reason)}</p>`
-                      : `<p class="roulette-result-card__reason">Modalidad: ${
-                          modality === 'distancia' ? 'A distancia' : 'Presencial'
-                        }</p>`
-                  }
-                  <div class="roulette-result-card__actions">
-                    <button type="button" class="btn-primary" data-roulette-accept>
-                      ${ICONS.check}
-                      <span>Aceptar plan</span>
-                    </button>
-                    <button type="button" class="btn-secondary" data-roulette-reset>
-                      ${ICONS.refresh}
-                      <span>Girar de nuevo</span>
-                    </button>
-                  </div>
-                </section>
-              `
-              : `
-                <div class="wheel-stage">
-                  <div class="wheel-pointer" aria-hidden="true"></div>
-                  <div
-                    class="wheel-disc ${isSpinning ? 'is-spinning' : ''}"
-                    data-wheel-disc
-                    style="transform: rotate(${wheelRotation}deg);"
-                  >
-                    ${buildWheelSvg(plans)}
-                  </div>
-                  <button
-                    type="button"
-                    class="wheel-center-btn"
-                    data-roulette-spin
-                    ${isSpinning || plans.length === 0 ? 'disabled' : ''}
-                  >
-                    ${isSpinning ? '...' : 'Girar'}
-                  </button>
-                </div>
-              `
-          }
-
-          <div class="ai-surprise-block">
+          <div class="roulette-header__actions">
             <button
               type="button"
-              class="btn-secondary ai-surprise-btn ${showAiSuggestions ? 'is-active' : ''}"
-              data-roulette-ai
+              class="roulette-prefs-pill ${showingPrefs ? 'is-active' : ''}"
+              data-open-prefs
+              aria-pressed="${showingPrefs}"
             >
-              ${ICONS.sparkles}
-              <span>Sorpréndenos (IA)</span>
+              ${ICONS.sliders}
+              <span>Mis gustos</span>
             </button>
-
-            ${
-              showAiSuggestions
-                ? `<div class="ai-ideas-list" aria-live="polite">${aiCardsMarkup}</div>`
-                : ''
-            }
+            <button type="button" class="icon-btn" data-close-overlay aria-label="Cerrar ruleta de planes">
+              ${ICONS.close}
+            </button>
           </div>
         </div>
+
+        ${
+          showingPrefs
+            ? `
+              <div class="roulette-scroll-body">
+                ${renderPreferencesSetupView(state, !hasPrefs)}
+              </div>
+            `
+            : `
+              <div class="segmented-control" role="tablist" aria-label="Modalidad de plan">
+                <button
+                  type="button"
+                  class="segmented-control__btn ${modality === 'distancia' ? 'is-active' : ''}"
+                  data-roulette-modality="distancia"
+                  role="tab"
+                  aria-selected="${modality === 'distancia'}"
+                >
+                  A distancia
+                </button>
+                <button
+                  type="button"
+                  class="segmented-control__btn ${modality === 'presencial' ? 'is-active' : ''}"
+                  data-roulette-modality="presencial"
+                  role="tab"
+                  aria-selected="${modality === 'presencial'}"
+                >
+                  Presencial
+                </button>
+              </div>
+
+              <div class="roulette-context-row">
+                <div class="roulette-context-pill">
+                  <span class="roulette-context-pill__dot" aria-hidden="true"></span>
+                  <span>${escapeHtml(contextLabel)}</span>
+                </div>
+                <button
+                  type="button"
+                  class="add-plan-trigger ${showAddForm ? 'is-active' : ''}"
+                  data-toggle-add-plan
+                  aria-label="Agregar nuevo plan"
+                >
+                  ${ICONS.plus}
+                </button>
+              </div>
+
+              <div class="roulette-scroll-body">
+                ${renderAddPlanForm(state)}
+
+                ${
+                  resultPlan
+                    ? `
+                      <section class="roulette-result-card" aria-live="polite">
+                        <span class="roulette-result-card__badge">Plan elegido · ${escapeHtml(resultPlan.tag || 'Recomendado')}</span>
+                        <h3 class="roulette-result-card__title">${escapeHtml(resultPlan.title)}</h3>
+                        ${
+                          resultPlan.reason
+                            ? `<p class="roulette-result-card__reason">${escapeHtml(resultPlan.reason)}</p>`
+                            : `<p class="roulette-result-card__reason">Modalidad: ${
+                                modality === 'distancia' ? 'A distancia' : 'Presencial'
+                              }</p>`
+                        }
+                        <div class="roulette-result-card__actions">
+                          <button type="button" class="btn-primary" data-roulette-accept>
+                            ${ICONS.check}
+                            <span>Aceptar plan</span>
+                          </button>
+                          <button type="button" class="btn-secondary" data-roulette-reset>
+                            ${ICONS.refresh}
+                            <span>Girar de nuevo</span>
+                          </button>
+                        </div>
+                      </section>
+                    `
+                    : `
+                      <div class="wheel-stage">
+                        <div class="wheel-pointer" aria-hidden="true"></div>
+                        <div
+                          class="wheel-disc ${isSpinning ? 'is-spinning' : ''}"
+                          data-wheel-disc
+                          style="transform: rotate(${wheelRotation}deg);"
+                        >
+                          ${buildWheelSvg(plans)}
+                        </div>
+                        <button
+                          type="button"
+                          class="wheel-center-btn"
+                          data-roulette-spin
+                          ${isSpinning || plans.length === 0 ? 'disabled' : ''}
+                        >
+                          ${isSpinning ? '...' : 'Girar'}
+                        </button>
+                      </div>
+                    `
+                }
+
+                <div class="ai-surprise-block">
+                  <button
+                    type="button"
+                    class="btn-secondary ai-surprise-btn ${aiPlans.length > 0 ? 'is-active' : ''}"
+                    data-roulette-ai
+                    ${aiLoading ? 'disabled' : ''}
+                  >
+                    ${ICONS.sparkles}
+                    <span>${aiLoading ? 'Buscando ideas con IA...' : 'Sorpréndenos (IA)'}</span>
+                  </button>
+
+                  ${renderAiCards()}
+                </div>
+              </div>
+            `
+        }
       </div>
     </div>
   `;
@@ -357,12 +615,63 @@ export function renderPlanRouletteModal(state) {
 
 export function bindPlanRouletteEvents(container, rerender) {
   container.addEventListener('input', (event) => {
-    const input = event.target.closest('[data-new-plan-input]');
-    if (!input) return;
-    newPlanTitle = input.value;
+    const planInput = event.target.closest('[data-new-plan-input]');
+    if (planInput) {
+      newPlanTitle = planInput.value;
+      return;
+    }
+
+    const prefField = event.target.closest('[data-prefs-input]');
+    if (prefField) {
+      const key = prefField.dataset.prefsInput;
+      prefsDraft[key] = prefField.value;
+      return;
+    }
+
+    const customInterest = event.target.closest('[data-prefs-custom-interest]');
+    if (customInterest) {
+      customInterestInput = customInterest.value;
+    }
   });
 
   container.addEventListener('submit', async (event) => {
+    const prefsForm = event.target.closest('[data-prefs-form]');
+    if (prefsForm) {
+      event.preventDefault();
+      if (savingPrefs) return;
+
+      const trimmedCustom = customInterestInput.trim();
+      const nextInterests = trimmedCustom
+        ? Array.from(new Set([...prefsDraft.interests, trimmedCustom]))
+        : [...prefsDraft.interests];
+
+      const payload = {
+        city: prefsDraft.city.trim(),
+        interests: nextInterests,
+        favorite_food: prefsDraft.favorite_food.trim(),
+        budget: prefsDraft.budget,
+        avoid: prefsDraft.avoid.trim(),
+      };
+
+      savingPrefs = true;
+      rerender();
+
+      const res = await updateMyPreferences(payload);
+      savingPrefs = false;
+      prefsEditorOpen = false;
+      prefsDraftInitialized = false;
+      customInterestInput = '';
+
+      if (res?.ok) {
+        triggerLevelHaptic(1);
+        showToast('Gustos guardados para tus planes IA');
+      } else {
+        showToast('No se pudieron guardar tus gustos');
+      }
+      rerender();
+      return;
+    }
+
     const form = event.target.closest('[data-add-plan-form]');
     if (!form) return;
     event.preventDefault();
@@ -385,18 +694,97 @@ export function bindPlanRouletteEvents(container, rerender) {
       title,
       modality: state.roulette.modality,
       moodTags: Array.from(new Set(moodTags)),
+      isAiGenerated: false,
     });
     showToast('Plan guardado en la ruleta');
   });
 
-  container.addEventListener('click', (event) => {
+  container.addEventListener('click', async (event) => {
     const overlay = event.target.closest('[data-overlay="roulette"]');
     if (!overlay) return;
 
     if (event.target.closest('[data-close-overlay]')) {
       isSpinning = false;
       showAddForm = false;
+      prefsEditorOpen = false;
+      prefsDraftInitialized = false;
       closeOverlay();
+      return;
+    }
+
+    if (event.target.closest('[data-open-prefs]')) {
+      const state = getAppState();
+      const currentlyShowing =
+        prefsEditorOpen || (!hasUserPreferences(state.me.preferences) && !prefsSkippedSession);
+      if (currentlyShowing) {
+        prefsEditorOpen = false;
+        prefsSkippedSession = true;
+      } else {
+        hydratePrefsDraftFromState(state);
+        prefsEditorOpen = true;
+      }
+      triggerSelectionHaptic();
+      rerender();
+      return;
+    }
+
+    if (event.target.closest('[data-prefs-cancel]')) {
+      prefsEditorOpen = false;
+      prefsSkippedSession = true;
+      prefsDraftInitialized = false;
+      triggerSelectionHaptic();
+      rerender();
+      return;
+    }
+
+    if (event.target.closest('[data-prefs-locate]')) {
+      if (locatingCity) return;
+      locatingCity = true;
+      triggerSelectionHaptic();
+      rerender();
+
+      const detected = await detectCurrentCity();
+      locatingCity = false;
+      if (detected) {
+        prefsDraft.city = detected;
+        showToast(`Ubicación detectada: ${detected}`);
+      } else {
+        showToast('No se pudo obtener tu ubicación · escríbela manualmente');
+      }
+      rerender();
+      return;
+    }
+
+    const interestBtn = event.target.closest('[data-prefs-interest]');
+    if (interestBtn) {
+      const label = interestBtn.dataset.prefsInterest;
+      if (prefsDraft.interests.includes(label)) {
+        prefsDraft.interests = prefsDraft.interests.filter((i) => i !== label);
+      } else {
+        prefsDraft.interests = [...prefsDraft.interests, label];
+      }
+      triggerSelectionHaptic();
+      rerender();
+      return;
+    }
+
+    if (event.target.closest('[data-prefs-add-interest]')) {
+      const custom = customInterestInput.trim();
+      if (!custom) return;
+      if (!prefsDraft.interests.includes(custom)) {
+        prefsDraft.interests = [...prefsDraft.interests, custom];
+      }
+      customInterestInput = '';
+      triggerSelectionHaptic();
+      rerender();
+      return;
+    }
+
+    const budgetBtn = event.target.closest('[data-prefs-budget]');
+    if (budgetBtn) {
+      prefsDraft.budget = budgetBtn.dataset.prefsBudget;
+      triggerSelectionHaptic();
+      rerender();
       return;
     }
 
@@ -435,7 +823,8 @@ export function bindPlanRouletteEvents(container, rerender) {
     if (modalityBtn) {
       if (isSpinning) return;
       resultPlan = null;
-      showAiSuggestions = false;
+      aiPlans = [];
+      aiSavedIndices = new Set();
       triggerSelectionHaptic();
       setRouletteModality(modalityBtn.dataset.rouletteModality);
       return;
@@ -450,7 +839,6 @@ export function bindPlanRouletteEvents(container, rerender) {
         return;
       }
 
-      // Priorizar planes que coinciden con el estado actual de ambos (`mood_tags`)
       const matchingIndices = plans
         .map((p, i) => (p.matchCount > 0 ? i : -1))
         .filter((i) => i >= 0);
@@ -467,7 +855,8 @@ export function bindPlanRouletteEvents(container, rerender) {
       wheelRotation = normalizedBase + extraSpins + targetAngle;
 
       isSpinning = true;
-      showAiSuggestions = false;
+      aiPlans = [];
+      aiSavedIndices = new Set();
       triggerSelectionHaptic();
 
       const disc = overlay.querySelector('[data-wheel-disc]');
@@ -496,22 +885,62 @@ export function bindPlanRouletteEvents(container, rerender) {
     }
 
     if (event.target.closest('[data-roulette-ai]')) {
+      if (aiLoading) return;
+      const state = getAppState();
+      aiLoading = true;
+      aiPlans = [];
+      aiSavedIndices = new Set();
       triggerSelectionHaptic();
-      showAiSuggestions = !showAiSuggestions;
       rerender();
+
+      const { plans: generated, error } = await fetchAISurprisePlans(state.roulette.modality);
+      aiLoading = false;
+
+      if (error || !generated.length) {
+        showToast('No se pudieron generar sugerencias IA ahora');
+        rerender();
+        return;
+      }
+
+      aiPlans = generated.slice(0, 3);
+      triggerLevelHaptic(1);
+      rerender();
+      return;
+    }
+
+    const aiSaveBtn = event.target.closest('[data-save-ai]');
+    if (aiSaveBtn) {
+      const idx = Number(aiSaveBtn.dataset.saveAi);
+      const idea = aiPlans[idx];
+      if (!idea || aiSavedIndices.has(idx)) return;
+
+      const state = getAppState();
+      aiSavedIndices.add(idx);
+      triggerLevelHaptic(1);
+      rerender();
+
+      await addRoulettePlan({
+        title: idea.title,
+        modality: state.roulette.modality,
+        moodTags: Array.from(new Set([state.partner.status, state.me.status])),
+        isAiGenerated: true,
+      });
+      showToast('Sugerencia IA guardada en tu ruleta');
       return;
     }
 
     const aiPickBtn = event.target.closest('[data-pick-ai]');
     if (aiPickBtn) {
       const idx = Number(aiPickBtn.dataset.pickAi);
-      const state = getAppState();
-      const { calmNeeded } = getFilteredPool(state);
-      const ideas = getAiIdeas(state, calmNeeded);
-      const picked = ideas[idx];
+      const picked = aiPlans[idx];
       if (!picked) return;
-      resultPlan = picked;
-      showAiSuggestions = false;
+      resultPlan = {
+        title: picked.title,
+        reason: picked.description,
+        tag: `IA · ${picked.estimated_time || '1 h'}`,
+      };
+      aiPlans = [];
+      aiSavedIndices = new Set();
       triggerLevelHaptic(1);
       rerender();
       return;

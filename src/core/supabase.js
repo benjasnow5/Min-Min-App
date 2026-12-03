@@ -216,6 +216,33 @@ export async function updateProfileStatus({ userId, displayName, status }) {
 }
 
 /**
+ * Guarda el objeto JSON de preferencias en `profiles.preferences` para el usuario actual.
+ */
+export async function updateProfilePreferences(userId, preferencesObj) {
+  if (!supabase || !userId) return { data: null, error: null };
+
+  const safePrefs =
+    preferencesObj && typeof preferencesObj === 'object' ? preferencesObj : {};
+
+  const { data, error } = await supabase
+    .from('profiles')
+    .update({
+      preferences: safePrefs,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', userId)
+    .select('*')
+    .maybeSingle();
+
+  if (error) {
+    console.error('[supabase] Error guardando preferences en profiles:', error);
+    return { data: null, error };
+  }
+
+  return { data: data ?? null, error: null };
+}
+
+/**
  * Guarda el token Push (FCM / APNs) en `profiles.push_token` para el usuario actual.
  */
 export async function savePushToken(userId, token) {
@@ -455,7 +482,12 @@ export async function fetchRoulettePlans() {
 /**
  * Inserta un nuevo plan en `roulette_plans`.
  */
-export async function insertRoulettePlan({ title, modality, moodTags = [] }) {
+export async function insertRoulettePlan({
+  title,
+  modality,
+  moodTags = [],
+  isAiGenerated = false,
+}) {
   if (!supabase || !coupleId) {
     console.error('[supabase] insertRoulettePlan omitido por falta de coupleId:', { coupleId });
     return { data: null, error: new Error('Missing supabase/coupleId') };
@@ -468,7 +500,7 @@ export async function insertRoulettePlan({ title, modality, moodTags = [] }) {
       title,
       modality,
       mood_tags: moodTags,
-      is_ai_generated: false,
+      is_ai_generated: Boolean(isAiGenerated),
     })
     .select('*')
     .maybeSingle();
@@ -479,6 +511,36 @@ export async function insertRoulettePlan({ title, modality, moodTags = [] }) {
   }
 
   return { data: data ?? null, error: null };
+}
+
+/**
+ * Invoca la Edge Function `surprise-plan` para obtener 3 sugerencias generadas con IA.
+ */
+export async function fetchAISurprisePlans(modality = 'distancia') {
+  if (!supabase || !coupleId) {
+    return { plans: [], error: new Error('Supabase no configurado') };
+  }
+
+  try {
+    const safeModality = modality === 'presencial' ? 'presencial' : 'distancia';
+    const { data, error } = await supabase.functions.invoke('surprise-plan', {
+      body: {
+        couple_id: coupleId,
+        modality: safeModality,
+      },
+    });
+
+    if (error) {
+      console.error('[supabase] Error invocando surprise-plan:', error);
+      return { plans: [], error };
+    }
+
+    const plans = Array.isArray(data?.plans) ? data.plans : [];
+    return { plans, error: null };
+  } catch (error) {
+    console.error('[supabase] Excepción invocando surprise-plan:', error);
+    return { plans: [], error };
+  }
 }
 
 const WALKIE_BUCKET = 'walkie-media';
