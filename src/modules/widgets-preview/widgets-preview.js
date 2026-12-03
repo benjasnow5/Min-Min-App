@@ -1,3 +1,4 @@
+import './widgets-preview.css';
 import { getLevelMeta, getStatusMeta } from '../../core/store.js';
 
 function escapeHtml(value) {

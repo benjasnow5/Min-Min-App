@@ -1,9 +1,27 @@
-import { defineConfig } from 'vite'
+import { defineConfig } from 'vite';
 
 // https://vite.dev/config/
-export default defineConfig({
+// Vite 8 usa Rolldown + Oxc nativamente (sin instalar esbuild adicional).
+export default defineConfig(({ command }) => ({
   devtools: {
-    // Remove this `apply` property to enable devtools for build as well
     apply: 'serve',
   },
-})
+  build: {
+    minify: true,
+    cssMinify: true,
+    ...(command === 'build'
+      ? {
+          rolldownOptions: {
+            output: {
+              minify: {
+                compress: {
+                  dropConsole: true,
+                  dropDebugger: true,
+                },
+              },
+            },
+          },
+        }
+      : {}),
+  },
+}));

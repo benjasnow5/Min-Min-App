@@ -1,7 +1,7 @@
+import './plan-roulette.css';
 import { ICONS } from '../../core/icons.js';
 import {
   AI_SURPRISE_PLANS,
-  PLAN_POOLS,
   STATUS_CATALOG,
   acceptRoulettePlan,
   addRoulettePlan,
@@ -54,16 +54,8 @@ function getFilteredPool(state) {
   const myMeta = getStatusMeta(myStatus);
   const calmNeeded = partnerMeta.calmPriority || myMeta.calmPriority;
 
-  // Con Supabase configurado usamos estrictamente los planes reales de `roulette_plans` (cero mocks)
-  const sourcePlans = state.sync.configured
-    ? state.roulette.plans.filter((p) => p.modality === modality)
-    : (PLAN_POOLS[modality] ?? PLAN_POOLS.distancia).map((p) => ({
-        id: p.id,
-        title: p.title,
-        modality,
-        moodTags: p.calm ? ['triste', 'necesito_carino', 'mal_humor'] : ['alegre'],
-        duration: p.duration,
-      }));
+  // Consumimos estrictamente los planes de `roulette_plans`
+  const sourcePlans = state.roulette.plans.filter((p) => p.modality === modality);
 
   const activeMoods = new Set([partnerStatus, myStatus]);
   const prioritized = sourcePlans.map((plan) => {

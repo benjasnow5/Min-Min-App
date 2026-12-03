@@ -309,6 +309,32 @@ export function startVideoRecording(stream, { maxSeconds = MAX_VIDEO_SECONDS, on
 }
 
 /**
+ * Abre la galería del dispositivo para elegir una imagen o un video.
+ * Las imágenes pasan obligatoriamente por la compresión (< 250 KB / máx. 1080px).
+ */
+export async function pickMediaFromGallery() {
+  const file = await pickFileFromInput({ accept: 'image/*,video/*' });
+  if (!file) return null;
+
+  if (file.type && file.type.startsWith('image/')) {
+    return compressImageBlob(file);
+  }
+
+  const baseMime = (file.type || 'video/mp4').split(';')[0];
+  const ext = baseMime.includes('webm') ? 'webm' : 'mp4';
+
+  return {
+    blob: file,
+    mimeType: baseMime,
+    ext,
+    mediaType: 'video',
+    sizeBytes: file.size,
+    durationSec: MAX_VIDEO_SECONDS,
+    previewUrl: URL.createObjectURL(file),
+  };
+}
+
+/**
  * Fallback para elegir un archivo de video desde el dispositivo cuando no hay cámara disponible.
  */
 export async function pickVideoFile() {

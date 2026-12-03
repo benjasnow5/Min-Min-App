@@ -8,7 +8,6 @@ import {
   toggleDevPanel,
 } from '../../core/store.js';
 import { triggerLevelHaptic, triggerSelectionHaptic } from '../../native/haptics.js';
-import { renderWidgetsPreview } from '../widgets-preview/widgets-preview.js';
 
 function escapeHtml(value) {
   return String(value ?? '')
@@ -158,7 +157,7 @@ function renderBoardPreview(board) {
   `;
 }
 
-export function renderHome(state) {
+export function renderHome(state, { widgetsMarkup = '', showDevTrigger = import.meta.env.DEV } = {}) {
   const partnerStatus = getStatusMeta(state.partner.status);
   const myStatus = getStatusMeta(state.me.status);
   const levelMeta = getLevelMeta(state.missYou.level);
@@ -346,24 +345,30 @@ export function renderHome(state) {
           <span class="roulette-card__arrow" aria-hidden="true">${ICONS.chevronRight}</span>
         </button>
 
-        <!-- G. Referencia de Widgets Nativos (Bloque aparte) -->
-        ${renderWidgetsPreview(state)}
+        <!-- Referencia de Widgets Nativos (solo en DEV) -->
+        ${widgetsMarkup}
       </main>
 
-      <!-- Footer con botón discreto de Dev Panel -->
+      <!-- Footer -->
       <footer class="home-footer">
         <span class="home-footer__brand">
           Min-Min${state.device.role ? ` · Tú: ${escapeHtml(state.me.name)}` : ' · Local-First'}
         </span>
-        <button
-          type="button"
-          class="dev-trigger-btn ${state.ui.devPanelOpen ? 'is-active' : ''}"
-          data-action="toggle-dev-panel"
-          aria-expanded="${state.ui.devPanelOpen}"
-        >
-          ${ICONS.sliders}
-          <span>Dev Panel</span>
-        </button>
+        ${
+          showDevTrigger
+            ? `
+              <button
+                type="button"
+                class="dev-trigger-btn ${state.ui.devPanelOpen ? 'is-active' : ''}"
+                data-action="toggle-dev-panel"
+                aria-expanded="${state.ui.devPanelOpen}"
+              >
+                ${ICONS.sliders}
+                <span>Dev Panel</span>
+              </button>
+            `
+            : ''
+        }
       </footer>
     </div>
   `;

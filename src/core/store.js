@@ -25,7 +25,6 @@ import {
 export const STORAGE_KEYS = Object.freeze({
   PARTNER_WIDGET_SNAPSHOT: 'partner_widget_snapshot',
   DEVICE_ROLE: 'minmin_device_role',
-  APP_DRAFT_STATE: 'minmin_draft_state_v1',
 });
 
 /**
@@ -34,8 +33,8 @@ export const STORAGE_KEYS = Object.freeze({
  */
 export const DEFAULT_WIDGET_SNAPSHOT = Object.freeze({
   partner_status: 'alegre',
-  miss_you_count: 5,
-  miss_you_level: 2,
+  miss_you_count: 0,
+  miss_you_level: 0,
   last_board_type: 'note',
   last_updated: null,
 });
@@ -277,28 +276,6 @@ function normalizePlanRow(row) {
   };
 }
 
-/**
- * Planes curados para la Ruleta Inteligente.
- */
-export const PLAN_POOLS = Object.freeze({
-  distancia: [
-    { id: 'd1', title: 'Película sincronizada en pijama', tag: 'Tranquilo', calm: true, duration: '2h' },
-    { id: 'd2', title: 'Cocinar la misma cena en videollamada', tag: 'Creativo', calm: false, duration: '1h' },
-    { id: 'd3', title: 'Escuchar un álbum entero sin hablar', tag: 'Relax', calm: true, duration: '45m' },
-    { id: 'd4', title: 'Partida rápida de trivia o GeoGuessr', tag: 'Divertido', calm: false, duration: '30m' },
-    { id: 'd5', title: 'Leer 15 min juntos con té caliente', tag: 'Calma', calm: true, duration: '25m' },
-    { id: 'd6', title: 'Armar playlist de 6 canciones del mes', tag: 'Música', calm: true, duration: '35m' },
-  ],
-  presencial: [
-    { id: 'p1', title: 'Caminata nocturna por helado', tag: 'Relax', calm: true, duration: '1h' },
-    { id: 'p2', title: 'Café lento + librería sin celular', tag: 'Calma', calm: true, duration: '1.5h' },
-    { id: 'p3', title: 'Maratón de ramen casero y series', tag: 'Acogedor', calm: true, duration: '2.5h' },
-    { id: 'p4', title: 'Mercadito local y fotos analógicas', tag: 'Activo', calm: false, duration: '2h' },
-    { id: 'p5', title: 'Picnic al atardecer con bocina mini', tag: 'Aire libre', calm: true, duration: '2h' },
-    { id: 'p6', title: 'Probar un restaurante nuevo al azar', tag: 'Aventura', calm: false, duration: '1.5h' },
-  ],
-});
-
 export const AI_SURPRISE_PLANS = Object.freeze({
   distancia_calm: [
     {
@@ -476,6 +453,7 @@ const appListeners = new Set();
 
 let mySentRow = null;
 let partnerSentRow = null;
+let myLastSentWalkie = null;
 let unsubscribeRealtime = null;
 let missYouSyncInFlight = false;
 let missYouSyncPending = false;
@@ -498,16 +476,15 @@ let appState = {
     status: isSupabaseConfigured ? 'connecting' : 'local', // 'local' | 'connecting' | 'synced' | 'error'
   },
   partner: {
-    name: 'Mina',
-    initials: 'M',
-    city: 'CDMX',
+    name: 'Pareja',
+    initials: 'P',
     status: 'alegre',
     silentMode: false,
     updatedAt: null,
     lastActive: 'sin registro',
   },
   me: {
-    name: 'Leo',
+    name: 'Tú',
     status: 'alegre',
     silentMode: false,
   },
@@ -556,6 +533,7 @@ let appState = {
   },
   ui: {
     activeOverlay: null, // null | 'status' | 'heatmap' | 'walkie-player' | 'walkie-camera' | 'board' | 'roulette'
+    incomingWalkieAlert: null, // null | { id, sender, type, mediaUrl, sentAt }
     needsDeviceSetup: false,
     devPanelOpen: false,
   },
@@ -795,12 +773,33 @@ function applyWalkieClipRow(row, { fromRealtime = false, eventType = '' } = {}) 
   if (!row || !row.id) return;
 
   const isMine = Boolean(appState.device.myId && row.sender_id === appState.device.myId);
-  const senderLabel = isMine ? 'Tú' : appState.partner.name;
   const mediaType = row.media_type === 'video' ? 'video' : 'photo';
-  const prevReaction = appState.walkieTalkie.reaction;
-  const prevSeen = appState.walkieTalkie.seen;
+
+  // Los clips propios NO sustituyen el clip recibido de la pareja en tu Home.
+  // Solo los rastreamos para avisarte cuando tu pareja los ve o reacciona.
+  if (isMine) {
+    const prev = myLastSentWalkie;
+    myLastSentWalkie = {
+      id: row.id,
+      seen: Boolean(row.is_seen),
+      reaction: row.reaction || null,
+    };
+
+    if (fromRealtime && eventType === 'UPDATE') {
+      if (row.reaction && row.reaction !== prev?.reaction) {
+        showToast(`${appState.partner.name} reaccionó ${row.reaction} a tu clip`);
+      } else if (row.is_seen && !prev?.seen) {
+        showToast(`${appState.partner.name} vio tu clip`);
+      }
+    }
+    return;
+  }
+
+  // Clip enviado por la pareja -> se conserva en tu Home hasta que envíe uno nuevo
+  const senderLabel = appState.partner.name;
   const nextReaction = row.reaction || null;
-  const nextSeen = isMine ? Boolean(row.is_seen) : Boolean(row.is_seen);
+  const nextSeen = Boolean(row.is_seen);
+  const sentAt = formatRelativeTime(row.created_at);
 
   appState = {
     ...appState,
@@ -819,27 +818,40 @@ function applyWalkieClipRow(row, { fromRealtime = false, eventType = '' } = {}) 
         mediaType === 'video'
           ? `Video enviado por ${senderLabel}`
           : `Foto enviada por ${senderLabel}`,
-      sentAt: formatRelativeTime(row.created_at),
+      sentAt,
       sender: senderLabel,
-      isMine,
+      isMine: false,
       expiresInDays: computeDaysRemaining(row.expires_at),
       themeVariant: mediaType === 'photo' ? 'dusk' : 'sunset',
       uploading: false,
     },
+    ui: {
+      ...appState.ui,
+      incomingWalkieAlert:
+        fromRealtime && eventType === 'INSERT'
+          ? {
+              id: row.id,
+              sender: senderLabel,
+              type: mediaType,
+              mediaUrl: row.media_url ?? null,
+              sentAt,
+            }
+          : appState.ui.incomingWalkieAlert,
+    },
   };
   emitAppState();
+}
 
-  if (fromRealtime) {
-    if (eventType === 'INSERT' && !isMine) {
-      showToast(`${appState.partner.name} te envió un nuevo clip`);
-    } else if (eventType === 'UPDATE' && isMine) {
-      if (nextReaction && nextReaction !== prevReaction) {
-        showToast(`${appState.partner.name} reaccionó ${nextReaction} a tu clip`);
-      } else if (nextSeen && !prevSeen) {
-        showToast(`${appState.partner.name} vio tu clip`);
-      }
-    }
-  }
+export function dismissIncomingWalkieAlert() {
+  if (!appState.ui.incomingWalkieAlert) return;
+  appState = {
+    ...appState,
+    ui: {
+      ...appState.ui,
+      incomingWalkieAlert: null,
+    },
+  };
+  emitAppState();
 }
 
 async function flushMissYouSync() {
@@ -907,13 +919,15 @@ async function connectSupabaseSync() {
     { data: dailyRows },
     { data: latestBoard },
     { data: planRows },
-    { data: latestWalkie },
+    { data: partnerWalkie },
+    { data: myWalkie },
   ] = await Promise.all([
     fetchCoupleProfiles(),
     fetchMissYouDailyRows(),
     fetchLatestBoardItem(),
     fetchRoulettePlans(),
-    fetchLatestWalkieClip(),
+    fetchLatestWalkieClip({ senderId: appState.device.partnerId }),
+    fetchLatestWalkieClip({ senderId: appState.device.myId }),
   ]);
 
   if (Array.isArray(profiles)) {
@@ -970,8 +984,11 @@ async function connectSupabaseSync() {
     emitAppState();
   }
 
-  if (latestWalkie) {
-    applyWalkieClipRow(latestWalkie, { fromRealtime: false });
+  if (partnerWalkie) {
+    applyWalkieClipRow(partnerWalkie, { fromRealtime: false });
+  }
+  if (myWalkie) {
+    applyWalkieClipRow(myWalkie, { fromRealtime: false });
   }
 
   // 2. Suscripción Realtime a `profiles`, `miss_you_daily`, `board_items`, `roulette_plans` y `walkie_clips`
@@ -1444,6 +1461,15 @@ export async function sendWalkieClip({
   if (data) {
     applyWalkieClipRow(data, { fromRealtime: false });
   }
+
+  appState = {
+    ...appState,
+    walkieTalkie: {
+      ...appState.walkieTalkie,
+      uploading: false,
+    },
+  };
+  emitAppState();
 
   return { ok: true, data };
 }

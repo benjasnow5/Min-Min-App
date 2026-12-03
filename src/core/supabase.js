@@ -510,17 +510,24 @@ export async function insertWalkieClip({ senderId, mediaType, mediaUrl }) {
 }
 
 /**
- * Obtiene el último clip no expirado (`expires_at > now()` o `is_favorite = true`) de la pareja.
+ * Obtiene el último clip no expirado (`expires_at > now()` o `is_favorite = true`).
+ * Si se pasa `senderId`, devuelve el último clip enviado específicamente por ese usuario.
  */
-export async function fetchLatestWalkieClip() {
+export async function fetchLatestWalkieClip({ senderId = null } = {}) {
   if (!supabase || !coupleId) return { data: null, error: null };
 
   const nowIso = new Date().toISOString();
-  const { data, error } = await supabase
+  let query = supabase
     .from('walkie_clips')
     .select('*')
     .eq('couple_id', coupleId)
-    .or(`is_favorite.eq.true,expires_at.gt.${nowIso},expires_at.is.null`)
+    .or(`is_favorite.eq.true,expires_at.gt.${nowIso},expires_at.is.null`);
+
+  if (senderId) {
+    query = query.eq('sender_id', senderId);
+  }
+
+  const { data, error } = await query
     .order('created_at', { ascending: false })
     .limit(1)
     .maybeSingle();

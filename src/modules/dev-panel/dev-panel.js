@@ -1,3 +1,4 @@
+import './dev-panel.css';
 import { ICONS } from '../../core/icons.js';
 import {
   STATUS_CATALOG,

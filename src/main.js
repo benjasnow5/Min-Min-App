@@ -1,13 +1,7 @@
 import './styles/tokens.css';
 import './styles/base.css';
 import './modules/home/home.css';
-import './modules/widgets-preview/widgets-preview.css';
 import './modules/status-sheet/status-sheet.css';
-import './modules/heatmap-modal/heatmap-modal.css';
-import './modules/walkie-talkie/walkie-talkie.css';
-import './modules/board-editor/board-editor.css';
-import './modules/plan-roulette/plan-roulette.css';
-import './modules/dev-panel/dev-panel.css';
 import './modules/device-picker/device-picker.css';
 
 import {
@@ -20,22 +14,6 @@ import {
 } from './core/store.js';
 import { bindHomeEvents, renderHome } from './modules/home/home.js';
 import { bindStatusSheetEvents, renderStatusSheet } from './modules/status-sheet/status-sheet.js';
-import { bindHeatmapEvents, renderHeatmapModal } from './modules/heatmap-modal/heatmap-modal.js';
-import {
-  bindWalkieTalkieEvents,
-  renderWalkieTalkieOverlay,
-  syncWalkieLifecycle,
-} from './modules/walkie-talkie/walkie-talkie.js';
-import {
-  bindBoardEditorEvents,
-  renderBoardEditorModal,
-  syncBoardCanvas,
-} from './modules/board-editor/board-editor.js';
-import {
-  bindPlanRouletteEvents,
-  renderPlanRouletteModal,
-} from './modules/plan-roulette/plan-roulette.js';
-import { bindDevPanelEvents, renderDevPanel } from './modules/dev-panel/dev-panel.js';
 import {
   bindDevicePickerEvents,
   renderDevicePicker,
@@ -74,31 +52,109 @@ async function bootstrap() {
   app.append(homeRoot, overlaysRoot);
   mountToastRegion();
 
+  // Caché en memoria para modales cargados bajo demanda (lazy loading)
+  const modalCache = {
+    heatmap: null,
+    walkie: null,
+    board: null,
+    roulette: null,
+  };
+  const modalLoading = new Set();
+
+  // Módulos exclusivos de desarrollo (excluidos en build de producción)
+  let devWidgetsRenderer = null;
+  let devPanelRenderer = null;
+
+  const ensureModal = async (key) => {
+    if (modalCache[key] || modalLoading.has(key)) return;
+    modalLoading.add(key);
+
+    try {
+      if (key === 'heatmap') {
+        const mod = await import('./modules/heatmap-modal/heatmap-modal.js');
+        mod.bindHeatmapEvents(overlaysRoot, renderAll);
+        modalCache.heatmap = { render: mod.renderHeatmapModal };
+      } else if (key === 'walkie') {
+        const mod = await import('./modules/walkie-talkie/walkie-talkie.js');
+        mod.bindWalkieTalkieEvents(overlaysRoot, renderAll);
+        modalCache.walkie = {
+          render: mod.renderWalkieTalkieOverlay,
+          sync: mod.syncWalkieLifecycle,
+        };
+      } else if (key === 'board') {
+        const mod = await import('./modules/board-editor/board-editor.js');
+        mod.bindBoardEditorEvents(overlaysRoot, renderAll);
+        modalCache.board = {
+          render: mod.renderBoardEditorModal,
+          sync: mod.syncBoardCanvas,
+        };
+      } else if (key === 'roulette') {
+        const mod = await import('./modules/plan-roulette/plan-roulette.js');
+        mod.bindPlanRouletteEvents(overlaysRoot, renderAll);
+        modalCache.roulette = { render: mod.renderPlanRouletteModal };
+      }
+    } finally {
+      modalLoading.delete(key);
+      renderAll();
+    }
+  };
+
   const renderAll = () => {
     const state = getAppState();
-    homeRoot.innerHTML = renderHome(state);
+    const overlay = state.ui.activeOverlay;
+
+    // Disparar lazy load bajo demanda al abrir un modal o recibir alerta de Walkie-Talkie
+    if (overlay === 'heatmap' && !modalCache.heatmap) ensureModal('heatmap');
+    if (overlay === 'board' && !modalCache.board) ensureModal('board');
+    if (overlay === 'roulette' && !modalCache.roulette) ensureModal('roulette');
+    if (
+      (overlay === 'walkie-player' ||
+        overlay === 'walkie-camera' ||
+        Boolean(state.ui.incomingWalkieAlert)) &&
+      !modalCache.walkie
+    ) {
+      ensureModal('walkie');
+    }
+
+    const widgetsMarkup = devWidgetsRenderer ? devWidgetsRenderer(state) : '';
+    homeRoot.innerHTML = renderHome(state, {
+      widgetsMarkup,
+      showDevTrigger: import.meta.env.DEV,
+    });
+
     overlaysRoot.innerHTML = [
       renderStatusSheet(state),
-      renderHeatmapModal(state),
-      renderWalkieTalkieOverlay(state),
-      renderBoardEditorModal(state),
-      renderPlanRouletteModal(state),
-      renderDevPanel(state),
+      modalCache.heatmap ? modalCache.heatmap.render(state) : '',
+      modalCache.walkie ? modalCache.walkie.render(state) : '',
+      modalCache.board ? modalCache.board.render(state) : '',
+      modalCache.roulette ? modalCache.roulette.render(state) : '',
+      devPanelRenderer ? devPanelRenderer(state) : '',
       renderDevicePicker(state),
     ].join('');
 
-    syncWalkieLifecycle(state, overlaysRoot);
-    syncBoardCanvas(state, overlaysRoot);
+    if (modalCache.walkie?.sync) {
+      modalCache.walkie.sync(state, overlaysRoot);
+    }
+    if (modalCache.board?.sync) {
+      modalCache.board.sync(state, overlaysRoot);
+    }
   };
 
   bindHomeEvents(homeRoot);
   bindStatusSheetEvents(overlaysRoot);
-  bindHeatmapEvents(overlaysRoot, renderAll);
-  bindWalkieTalkieEvents(overlaysRoot, renderAll);
-  bindBoardEditorEvents(overlaysRoot, renderAll);
-  bindPlanRouletteEvents(overlaysRoot, renderAll);
-  bindDevPanelEvents(overlaysRoot);
   bindDevicePickerEvents(overlaysRoot);
+
+  if (import.meta.env.DEV) {
+    Promise.all([
+      import('./modules/widgets-preview/widgets-preview.js'),
+      import('./modules/dev-panel/dev-panel.js'),
+    ]).then(([widgetsMod, devMod]) => {
+      devWidgetsRenderer = widgetsMod.renderWidgetsPreview;
+      devPanelRenderer = devMod.renderDevPanel;
+      devMod.bindDevPanelEvents(overlaysRoot);
+      renderAll();
+    });
+  }
 
   document.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape') return;

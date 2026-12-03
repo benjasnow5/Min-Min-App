@@ -1,3 +1,4 @@
+import './heatmap-modal.css';
 import { ICONS } from '../../core/icons.js';
 import { closeOverlay, getLevelMeta } from '../../core/store.js';
 import { triggerSelectionHaptic } from '../../native/haptics.js';

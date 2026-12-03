@@ -1,3 +1,4 @@
+import './board-editor.css';
 import { ICONS } from '../../core/icons.js';
 import {
   closeOverlay,
@@ -321,10 +322,17 @@ export function bindBoardEditorEvents(container, rerender) {
         showToast('Dibuja al menos un trazo antes de enviar');
         return;
       }
-      // Exportar en WebP ligero (fallback a PNG si el navegador no soporta WebP en canvas)
-      let dataUrl = canvas.toDataURL('image/webp', 0.8);
+      // Exportar en WebP ligero (0.72) con fallback a JPEG (sin PNG pesado)
+      let dataUrl = canvas.toDataURL('image/webp', 0.72);
       if (!dataUrl || !dataUrl.startsWith('data:image/webp')) {
-        dataUrl = canvas.toDataURL('image/png');
+        const exportCanvas = document.createElement('canvas');
+        exportCanvas.width = canvas.width;
+        exportCanvas.height = canvas.height;
+        const exportCtx = exportCanvas.getContext('2d');
+        exportCtx.fillStyle = resolveCssVarColor('--bg-surface') || '#1C1C1E';
+        exportCtx.fillRect(0, 0, exportCanvas.width, exportCanvas.height);
+        exportCtx.drawImage(canvas, 0, 0);
+        dataUrl = exportCanvas.toDataURL('image/jpeg', 0.78);
       }
       triggerLevelHaptic(2);
       saveBoardDrawing(dataUrl);
