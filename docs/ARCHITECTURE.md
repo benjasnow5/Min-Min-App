@@ -119,6 +119,14 @@
 - **Entrada (`POST`):** `{ couple_id, modality = 'distancia' }`.
 - **Flujo:**
   1. Consulta en paralelo `profiles` (`display_name`, `status`, `preferences`) y los últimos 10 títulos de `roulette_plans` para evitar repetir ideas.
-  2. Construye un prompt con la fecha actual, la modalidad obligatoria, estados emocionales y preferencias de ambos (`city`, `interests`, `favorite_food`, `budget`, `avoid`). Si `modality === 'presencial'` y hay ciudad configurada, instruye usar Google Search para lugares o eventos reales abiertos en esa zona.
-  3. Invoca `gemini-2.5-flash:generateContent` con `tools: [{ google_search: {} }]` y `temperature: 0.8`.
-  4. Extrae el bloque JSON con regex (`/\{[\s\S]*\}/`), parsea y devuelve `{ plans: [{ title, description, estimated_time }] }` (exactamente 3 planes).
+  2. Construye un prompt con la fecha actual, la modalidad obligatoria, estados emocionales y preferencias de ambos (`city`, `interests`, `favorite_food`, `budget`, `avoid`).
+  3. Invoca el endpoint `generateContent` de Gemini (`temperature: 0.8`). *Nota de auditoría (`BUG-04`, `BUG-05`, `SEC-04`):* en el código actual el modelo apunta a `gemini-3.5-flash-lite`, `tools: [{ google_search: {} }]` está comentado y el JSON se extrae con regex (`/\{[\s\S]*\}/`); pendiente de corrección en Fases 1 y 2.
+  4. Parsea y devuelve `{ plans: [{ title, description, estimated_time }] }` (hasta 3 planes).
+
+---
+
+## 6. Deuda Arquitectónica y Evolución Modular
+
+- Actualmente `src/core/store.js` (`1,713` líneas) y `src/core/supabase.js` (`813` líneas) concentran múltiples dominios.
+- En la **Fase 3** (`docs/ROADMAP.md`) se prevé dividir progresivamente ambos archivos por dominio (`auth`, `sync`, `profile`, `miss-you`, `board`, `walkie-talkie`, `roulette`) y versionar migraciones SQL en `supabase/migrations/`, conservando el stack actual sin reescritura.
+- Para el registro completo de hallazgos de seguridad (`SEC-01`–`SEC-04`) y riesgos técnicos (`BUG-01`–`BUG-07`), ver [docs/TECHNICAL_AUDIT.md](TECHNICAL_AUDIT.md). Para tokens y reglas visuales, ver [docs/DESIGN_SYSTEM.md](DESIGN_SYSTEM.md).
