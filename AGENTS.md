@@ -10,7 +10,7 @@ Min-Min App es una aplicación móvil híbrida privada para **dos personas** (pa
 
 Antes de modificar cualquier archivo, lee en este orden:
 1. `AGENTS.md` (este archivo)
-2. `docs/HANDOFF.md` (estado exacto de la última sesión)
+2. `docs/HANDOFF.md` y `docs/DEVELOPMENT_STATUS.md` (última sesión y estado por módulo; contrastar con HEAD actual)
 3. `docs/PROJECT_CONTEXT.md` y `docs/ROADMAP.md`
 4. `docs/TECHNICAL_AUDIT.md` (si trabajas en seguridad, sincronización o estabilidad)
 5. `docs/ARCHITECTURE.md` y `docs/DESIGN_SYSTEM.md`
@@ -38,7 +38,7 @@ Antes de modificar cualquier archivo, lee en este orden:
 - **Nunca exponer secretos** (`.env`, `FIREBASE_SERVICE_ACCOUNT`, `GEMINI_API_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, keystores o archivos de credenciales) en el código cliente, logs, documentación ni commits de GitHub.
 - Todas las variables con prefijo `VITE_` en Vite deben tratarse como **públicas**, ya que se empaquetan en el bundle cliente.
 - **No modificar producción** (políticas RLS desplegadas, buckets de Storage, Edge Functions en la nube o configuración de Firebase) sin autorización explícita y evaluación de impacto.
-- Priorizar la resolución de hallazgos `P0` (`SEC-01`, `SEC-02`, `SEC-03`) y `P1` (`SEC-04`, `BUG-01` a `BUG-04`) antes de agregar funcionalidades nuevas.
+- Priorizar la resolución de hallazgos `P0` (`SEC-01`, `SEC-02`, `SEC-03`) y `P1` (`SEC-04` a `SEC-07`, `BUG-01` a `BUG-04`, `BUG-08` a `BUG-10`, `BUG-12`) antes de agregar funcionalidades nuevas.
 
 ---
 
@@ -82,3 +82,14 @@ Una tarea se considera terminada solo cuando:
 3. Se contemplan estados de carga, vacío, error y reconexión cuando aplique.
 4. No introduce regresiones de seguridad ni expone credenciales.
 5. Se actualiza `docs/HANDOFF.md` (y `docs/DEVELOPMENT_STATUS.md`, `docs/ROADMAP.md` o `CHANGELOG.md` si corresponde) con resultados reales y próximos pasos claros para continuar desde otra computadora.
+
+## 7. Protocolo de coordinación y evidencia
+
+- Al iniciar: ejecutar `git status -sb`, `git rev-parse HEAD` y comprobar rama/upstream; si hay trabajo ajeno pendiente, preservarlo. No asumir que HANDOFF describe el HEAD actual. Consultar el diff desde el commit base documentado.
+- Antes de implementar: delimitar ID de incidencia, alcance, archivos, dependencias, criterios de aceptación y reversión; consultar PRODUCT_SPEC para reglas funcionales. No cambiar el significado del contador, zona horaria, retención o vinculación sin decisión registrada del propietario.
+- Si documentación y código divergen, registrar la discrepancia y distinguir comportamiento observado, objetivo y configuración remota no comprobada. El código versionado es evidencia de implementación, no de despliegue.
+- Estados de tareas: PENDING, IN_PROGRESS, BLOCKED, IMPLEMENTED (código escrito), VERIFIED (evidencia de prueba), DONE (criterios satisfechos). Registrar fecha, referencia Git, entorno y evidencia. No confundir build con prueba funcional.
+- Cada cambio de seguridad debe acompañarse de pruebas positivas y negativas; versionar migraciones SQL desde Fase 1A. No ejecutar migraciones o despliegues productivos ni usar datos reales en pruebas sin autorización.
+- Validar primero en entorno aislado; no registrar tokens, secretos, contenido privado ni datos de pareja en logs o documentación. No ampliar permisos como solución temporal.
+- Para cerrar: revisar diff y actualizar solo los documentos afectados; indicar qué se ejecutó, qué no, bloqueos y siguiente tarea. Usar "commit base inspeccionado" en lugar de intentar registrar el SHA del propio commit documental.
+- Las reglas de autorización de Git de la sección 4 siguen vigentes. Las propuestas en ramas o PR no equivalen a cambios en main ni a despliegues.

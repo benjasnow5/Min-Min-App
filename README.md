@@ -19,7 +19,7 @@ Para retomar el proyecto desde cualquier computadora o sesión de Antigravity, c
 | [docs/PRODUCT_SPEC.md](docs/PRODUCT_SPEC.md) | Reglas de negocio detalladas por módulo |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Flujo técnico, Supabase, optimización y Edge Functions |
 | [docs/DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md) | Design Tokens, tipografía, espaciados, accesibilidad y reglas visuales |
-| [docs/TECHNICAL_AUDIT.md](docs/TECHNICAL_AUDIT.md) | Auditoría de seguridad (`SEC-01`–`SEC-04`) y errores técnicos (`BUG-01`–`BUG-07`) |
+| [docs/TECHNICAL_AUDIT.md](docs/TECHNICAL_AUDIT.md) | Auditoría de seguridad (`SEC-01`–`SEC-07`) y errores técnicos (`BUG-01`–`BUG-12`) |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | Fases de estabilización, seguridad, calidad y evolución |
 | [docs/DEVELOPMENT_STATUS.md](docs/DEVELOPMENT_STATUS.md) | Estatus actual por módulo (estable, en riesgo, pendiente) |
 | [CHANGELOG.md](CHANGELOG.md) | Historial cronológico de versiones y cambios |
@@ -32,7 +32,7 @@ Para retomar el proyecto desde cualquier computadora o sesión de Antigravity, c
 - **Selector de 6 estados (`src/modules/status-sheet/`):** Bottom Sheet 2×3 (`Alegre`, `Triste`, `Necesito cariño`, `Ocupado`, `Concentrado`, `De mal humor`) con `silent_mode` calculado en Postgres.
 - **Historial Heatmap (`src/modules/heatmap-modal/`):** Calendario mensual real desde `miss_you_daily` coloreado por nivel (`0–4`).
 - **Pizarrón compartido (`src/modules/board-editor/`):** Dibujo en `<canvas>` (WebP/JPEG) y notas post-it de 180 caracteres sincronizados vía `board_items`.
-- **Walkie-Talkie visual (`src/modules/walkie-talkie/`):** Cámara viva (foto `< 250 KB` / máx. `1080px` y video máx. `20s`), botón **Galería**, Storage `walkie-media`, alerta invasiva, `is_seen`, `reaction` y *"Guardar recuerdo"* (`is_favorite`).
+- **Walkie-Talkie visual (`src/modules/walkie-talkie/`):** Cámara viva (objetivos de foto `< 250 KB` / máx. `1080px` y video `20s`; límites efectivos pendientes de BUG-10/11), botón **Galería**, Storage `walkie-media`, alerta invasiva, `is_seen`, `reaction` y *"Guardar recuerdo"* (`is_favorite`).
 - **Ruleta de planes inteligente (`src/modules/plan-roulette/`):** Planes en `roulette_plans` (`distancia` / `presencial`), `mood_tags`, preferencias en `profiles.preferences` con ubicación opcional y **"Sorpréndenos (IA)"**.
 - **Identidad local (`src/modules/device-picker/`):** Selector temporal de **Usuario A / B** en `@capacitor/preferences` (se reemplazará por Supabase Auth en Fase 1 — ver `SEC-01`).
 
@@ -132,8 +132,8 @@ Secretos requeridos en el servidor de Supabase (**Project Settings → Edge Func
 - `FIREBASE_SERVICE_ACCOUNT` (JSON de cuenta de servicio Firebase para FCM HTTP v1)
 - `GEMINI_API_KEY` (API key de Gemini)
 
-```bash
-supabase functions deploy send-push --no-verify-jwt
-supabase functions deploy surprise-plan --no-verify-jwt
-```
-*(Nota: el uso de `--no-verify-jwt` está registrado como hallazgo `SEC-02` para endurecerse con autenticación real en la Fase 1).*
+**No desplegar las funciones actuales en producción sin autorización y sin resolver SEC-02.** El despliegue histórico utilizaba `--no-verify-jwt`; no es una instrucción vigente. La Fase 1C definirá la configuración JWT compatible y la validación explícita de sesión y pertenencia dentro de cada función, con pruebas en entorno aislado.
+
+## Estado vigente
+
+Base documental consolidada en `32415be` (2026-12-07). Siguiente tarea: Fase 1A, ver [ROADMAP](docs/ROADMAP.md). Android actualizó AGP a 9.5.3 y Gradle a 9.9.3; compatibilidad y build nativo pendientes. No confundir documentación o build histórico con seguridad de producción verificada.

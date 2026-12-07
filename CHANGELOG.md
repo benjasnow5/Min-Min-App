@@ -4,7 +4,15 @@ Todos los cambios relevantes del proyecto se documentan en este archivo siguiend
 
 ---
 
-## [Unreleased] — Fase 0: Continuidad de Desarrollo
+## [Unreleased] — Cierre documental y preparación de Fase 1A
+
+### Revisión documental (2026-12-07)
+- Reconciliación de la documentación con el commit base `32415be`, actualización de incidencias y reglas agénticas, adelanto de migraciones y pruebas de seguridad. Sin cambios funcionales ni nuevas pruebas ejecutadas.
+
+## Fase 0: Continuidad de Desarrollo (`32415be`, 2026-12-07)
+
+### Android
+- AGP 9.5.3, Gradle Wrapper 9.9.3, Foojay 1.0.0 y permisos de cámara, audio, multimedia, ubicación y notificaciones versionados; compilación nativa pendiente.
 
 ### Documentación y gobernanza técnica
 - Creación de `AGENTS.md` con reglas operativas para sesiones de Google Antigravity y otros agentes.
