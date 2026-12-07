@@ -1,7 +1,9 @@
 # PRODUCT_SPEC.md — Especificación Funcional Real del MVP
 
 ## 1. Visión y Alcance
-Aplicación móvil híbrida privada diseñada para una pareja a distancia (2 usuarios: **Usuario A** y **Usuario B**), enfocada en **presencia diaria con cero fricción**, micro-interacciones sensoriales y coordinación ligera. Sin login tradicional, sin chat integrado y sin rastreo GPS continuo.
+
+> Revisión 2026-12-07 (`32415be`): este documento conserva las reglas de producto del MVP. Los límites y comportamientos descritos son objetivos cuando existe una incidencia abierta; no acreditan pruebas funcionales. Consultar TECHNICAL_AUDIT y DEVELOPMENT_STATUS para evidencia. La identidad provisional se reemplazará por Auth persistente sin fricción.
+Aplicación móvil híbrida privada diseñada para una pareja a distancia (2 usuarios: **Usuario A** y **Usuario B**), enfocada en **presencia diaria con cero fricción**, micro-interacciones sensoriales y coordinación ligera. Sin login repetitivo (autenticación persistente prevista), sin chat integrado y sin rastreo GPS continuo.
 
 ---
 
@@ -52,8 +54,8 @@ Cuadrícula táctil 2×3 sincronizada en tiempo real vía `profiles` (`status` +
 ### Módulo 3: Walkie-Talkie Visual (`walkie-talkie`)
 - **Captura de Foto y Video:**
   - Cámara en vivo activa tanto en modo **Foto rápida** como en **Video (20s)**.
-  - **Obturador:** En foto captura desde la cámara (o `@capacitor/camera` en nativo) y comprime obligatoriamente en `<canvas>` a máx. `1080px` y `< 250 KB` (WebP/JPEG). En video graba con `MediaRecorder` hasta un máximo estricto de `20s`.
-  - **Botón Galería:** Permite seleccionar cualquier imagen (comprimida automáticamente `< 250 KB`) o video desde el dispositivo.
+  - **Obturador:** En foto captura desde la cámara (o `@capacitor/camera` en nativo) y comprime en `<canvas>` con objetivo máx. `1080px` y `< 250 KB` (WebP/JPEG; BUG-11). En video graba con `MediaRecorder` con objetivo de `20s`.
+  - **Botón Galería:** Permite seleccionar imagen o video; la validación efectiva de tamaño y duración está pendiente (BUG-10/11).
 - **Almacenamiento y ciclo de vida:** Sube a Supabase Storage (`walkie-media/${COUPLE_ID}/${timestamp}_${myId}.${ext}`) y registra en `walkie_clips` (`expires_at` a 14 días, limpieza automática con `pg_cron` salvo `is_favorite = true`). Dispara Push `module: 'walkie'`.
 - **Consumo asíncrono y conservación:**
   - En el Home cada usuario conserva siempre el último clip recibido de su pareja (`sender_id = partnerId`); responder con un nuevo clip no borra el que recibiste, solo se sustituye cuando tu pareja envía uno nuevo.
@@ -77,7 +79,7 @@ Cuadrícula táctil 2×3 sincronizada en tiempo real vía `profiles` (`status` +
 - **Ruleta conectada (`roulette_plans`):**
   - Filtra por modalidad `A distancia` | `Presencial`, prioriza automáticamente los planes cuyos `mood_tags` coincidan con el estado actual de ambos y permite crear planes nuevos directamente desde la UI (`+`).
 - **"Sorpréndenos (IA)" (`surprise-plan`):**
-  - Invoca la Edge Function `surprise-plan` (Gemini 2.5 Flash + Google Search para planes presenciales reales en la ciudad configurada, evitando los últimos 10 planes de la pareja).
+  - Invoca la Edge Function `surprise-plan` (modelo configurado `gemini-3.5-flash-lite`; Google Search comentado, BUG-04; objetivo: planes presenciales reales y evitar los últimos 10 planes).
   - Muestra 3 tarjetas con título, descripción y tiempo estimado; cada una puede elegirse al instante o guardarse en `roulette_plans` (`is_ai_generated: true`).
 
 ---
@@ -87,9 +89,9 @@ Cuadrícula táctil 2×3 sincronizada en tiempo real vía `profiles` (`status` +
 ### Completado en `v1.0-mvp` (Web + Android)
 - [x] Sistema de diseño dark minimalist con tokens obligatorios (`src/styles/tokens.css`).
 - [x] Persistencia Local-First (`@capacitor/preferences`), selector único de dispositivo y `partner_widget_snapshot`.
-- [x] Sincronización Realtime completa en las 5 tablas (`profiles`, `miss_you_daily`, `board_items`, `walkie_clips`, `roulette_plans`) con RLS por `couple_id`.
+- [x] Suscripciones Realtime implementadas en las 5 tablas (`profiles`, `miss_you_daily`, `board_items`, `walkie_clips`, `roulette_plans`) con RLS por `couple_id`.
 - [x] Walkie-Talkie real con compresión `< 250 KB`, video `20s`, Galería, Storage `walkie-media` y limpieza automática a 14 días (`pg_cron`).
-- [x] Ruleta inteligente con preferencias de usuario, geolocalización de ciudad y Edge Function `surprise-plan` (Gemini 2.5 Flash + Google Search).
+- [x] Ruleta inteligente con preferencias de usuario, geolocalización de ciudad y Edge Function `surprise-plan` (Gemini; grounding pendiente (BUG-04)).
 - [x] Notificaciones Push Android vía FCM HTTP v1 (`send-push`) respetando `silent_mode` + puente nativo `src/native/push.js`.
 - [x] Optimización de bundle (lazy loading de modales, exclusión de `dev-panel`/`widgets-preview` en producción y `dropConsole`).
 - [x] Permisos nativos configurados en `AndroidManifest.xml` e `Info.plist`.
@@ -99,3 +101,9 @@ Cuadrícula táctil 2×3 sincronizada en tiempo real vía `profiles` (`status` +
 - [ ] Configuración y build de **iOS** (certificados APNs, integración en `send-push`, pipeline en Codemagic hacia TestFlight).
 - [ ] Implementación nativa de **Widgets** en Android (AppWidget / Kotlin) e iOS (WidgetKit / Swift) consumiendo `partner_widget_snapshot`.
 - [ ] Sincronización opcional del *"Plan aceptado"* en base de datos para que aparezca fijado en el Home de ambos usuarios.
+
+## 4. Decisiones de producto pendientes antes de estabilización
+
+- Definir si el pulso diario es total compartido o individual y qué zona horaria rige el reinicio a las 04:00. No cambiar semántica ni niveles hápticos sin aprobación.
+- Definir conservación, consentimiento y revocación de recuerdos, alertas y personalización IA. La caducidad documentada de 14 días requiere comprobar borrado físico.
+- Mantener exactamente dos usuarios vinculados y acceso sin login repetitivo; no confundir selección local con autorización.

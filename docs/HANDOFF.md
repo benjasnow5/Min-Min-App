@@ -1,6 +1,15 @@
 # Development Handoff — Min-Min App
 
-## Última actualización
+## Revisión vigente — 2026-12-07
+
+- Commit base inspeccionado: `32415befdbce83a18f3a2ac5ed26374712339996` en `main`.
+- Fase 0 documental consolidada; falta validar clonado/continuidad en otra computadora. Los cinco archivos Android anteriormente locales se versionaron en ese commit.
+- Comparación con `43e66cc`: ocho archivos nuevos y siete modificados; sin cambios en `src/`, Edge Functions ni dependencias. AGP 9.5.3, Gradle 9.9.3, Foojay 1.0.0 y permisos Android actualizados.
+- Revisión estática de GitHub y documentación; **no** se ejecutaron nuevas compilaciones, pruebas físicas ni inspección de producción. Los resultados siguientes son históricos de Antigravity.
+- Próximo trabajo: Fase 1A del ROADMAP (inventario autorizado del backend, migraciones base, entorno aislado, plan de preservación y pruebas de autorización). SEC-01 a SEC-07 y BUG-01 a BUG-12 siguen abiertos. Si no hay acceso, registrar BLOCKED y preparar el plan sin aplicar cambios.
+- Antes de iniciar una nueva sesión, comprobar HEAD y estado local reales; no asumir que los datos históricos siguen vigentes.
+
+## Registro histórico de la sesión del 2026-12-03
 
 - **Fecha:** 2026-12-03
 - **Rama:** `main` (`main...origin/main`)
@@ -86,9 +95,9 @@ Completar **Fase 0: Continuidad de Desarrollo** estableciendo una base documenta
 
 ---
 
-## Próximos pasos (Fase 1 — Autenticación, Autorización y Privacidad Multimedia)
+## Próximos pasos históricos (superados por el ROADMAP vigente)
 
-1. Revisar y versionar los cambios documentales de Fase 0 (y decidir si los 5 archivos modificados de `android/` se versionan en commit separado).
+1. Completado en `32415be`: documentación y cinco archivos Android versionados.
 2. Crear rama `feature/phase-1-auth-security` desde `main`.
 3. Implementar **SEC-01:** Supabase Auth con sesiones persistentes, vinculación inicial de pareja, políticas RLS basadas en `auth.uid()` y restricción de `?role=A|B` a `import.meta.env.DEV`.
 4. Implementar **SEC-02:** Verificación JWT y validación de pertenencia a `couple_id` en `send-push` y `surprise-plan`.
@@ -101,6 +110,7 @@ Completar **Fase 0: Continuidad de Desarrollo** estableciendo una base documenta
 
 ```bash
 git status -sb
+# Si no hay cambios incompatibles y la rama/upstream son correctos:
 git pull --ff-only
 npm ci
 ```

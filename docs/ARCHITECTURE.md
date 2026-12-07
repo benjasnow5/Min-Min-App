@@ -51,7 +51,7 @@
 |                                                                            |
 |  Edge Functions (Deno):                                                    |
 |   ├── send-push      ---> Valida silent_mode ---> Firebase FCM HTTP v1     |
-|   └── surprise-plan  ---> Lee profiles + plans -> Gemini 2.5 Flash + Search|
+|   └── surprise-plan  ---> Lee profiles + plans -> Gemini (Search deshabilitado)|
 +----------------------------------------------------------------------------+
 ```
 
@@ -66,7 +66,7 @@
    - `flushMissYouSync()` serializa escrituras consecutivas en `miss_you_daily` para evitar condiciones de carrera en toques rápidos.
    - Columnas generadas en PostgreSQL (`profiles.silent_mode` y `miss_you_daily.level`) nunca se envían en `INSERT`/`UPDATE`; Postgres las calcula y devuelve automáticamente.
 3. **5 canales Realtime dedicados por tabla:**
-   - En `src/core/supabase.js`, `subscribeToCoupleRealtime()` abre un canal independiente por cada tabla (`profiles`, `miss_you_daily`, `board_items`, `roulette_plans`, `walkie_clips`) filtrados por `couple_id=eq.${COUPLE_ID}` para garantizar entrega fiable de eventos sin colisiones de filtro.
+   - En `src/core/supabase.js`, `subscribeToCoupleRealtime()` abre un canal independiente por cada tabla (`profiles`, `miss_you_daily`, `board_items`, `roulette_plans`, `walkie_clips`) filtrados por `couple_id=eq.${COUPLE_ID}` para separar filtros; no garantiza entrega ni reconciliación (BUG-03/08).
 4. **Puente para Widgets Nativos (`partner_widget_snapshot`):**
    - Se mantiene un JSON plano `< 2 KB` en `@capacitor/preferences` actualizado ante cada cambio de estado, conteo o pizarrón:
      ```json
@@ -95,8 +95,8 @@
   - `heatmap-modal`, `board-editor`, `plan-roulette` y `walkie-talkie` (cada uno con su `.css` importado dentro de su `.js`) se cargan bajo demanda con `await import(...)` y se cachean en memoria tras la primera apertura (o al llegar una alerta entrante de Walkie-Talkie por Realtime).
   - Resultado en `dist/`: CSS inicial `~4.91 kB` gzip y JS inicial `~73.77 kB` gzip.
 - **Compresión en cliente:**
-  - **Fotos (`src/native/camera.js`):** Redimensionadas en `<canvas>` oculto a máx. `1080px` y comprimidas iterativamente en `image/webp` (fallback `image/jpeg`) hasta pesar `< 250 KB`.
-  - **Videos (`src/native/camera.js`):** Grabación con `MediaRecorder` limitada estrictamente a `20s` con bitrates ligeros (`videoBitsPerSecond: 1_100_000`, `audioBitsPerSecond: 64_000`) en `video/webm` o `video/mp4`.
+  - **Fotos (`src/native/camera.js`):** Redimensionadas en `<canvas>` oculto a máx. `1080px` y comprimidas iterativamente en `image/webp` (fallback `image/jpeg`) con objetivo `< 250 KB`; el resultado final no garantiza ese límite (BUG-11).
+  - **Videos (`src/native/camera.js`):** Grabación con `MediaRecorder` con objetivo de `20s` (galería sin validación de duración/peso, BUG-10) con bitrates ligeros (`videoBitsPerSecond: 1_100_000`, `audioBitsPerSecond: 64_000`) en `video/webm` o `video/mp4`.
   - **Dibujos del Pizarrón (`src/modules/board-editor/board-editor.js`):** Exportados en `image/webp` (calidad `0.72`) con fallback a `image/jpeg` (`0.78`), evitando PNG pesados.
 
 ---
@@ -128,5 +128,9 @@
 ## 6. Deuda Arquitectónica y Evolución Modular
 
 - Actualmente `src/core/store.js` (`1,713` líneas) y `src/core/supabase.js` (`813` líneas) concentran múltiples dominios.
-- En la **Fase 3** (`docs/ROADMAP.md`) se prevé dividir progresivamente ambos archivos por dominio (`auth`, `sync`, `profile`, `miss-you`, `board`, `walkie-talkie`, `roulette`) y versionar migraciones SQL en `supabase/migrations/`, conservando el stack actual sin reescritura.
-- Para el registro completo de hallazgos de seguridad (`SEC-01`–`SEC-04`) y riesgos técnicos (`BUG-01`–`BUG-07`), ver [docs/TECHNICAL_AUDIT.md](TECHNICAL_AUDIT.md). Para tokens y reglas visuales, ver [docs/DESIGN_SYSTEM.md](DESIGN_SYSTEM.md).
+- En la **Fase 3** (`docs/ROADMAP.md`) se prevé dividir progresivamente ambos archivos por dominio (`auth`, `sync`, `profile`, `miss-you`, `board`, `walkie-talkie`, `roulette`) y mantener migraciones SQL iniciadas en Fase 1A en `supabase/migrations/`, conservando el stack actual sin reescritura.
+- Para el registro completo de hallazgos de seguridad (`SEC-01`–`SEC-07`) y riesgos técnicos (`BUG-01`–`BUG-12`), ver [docs/TECHNICAL_AUDIT.md](TECHNICAL_AUDIT.md). Para tokens y reglas visuales, ver [docs/DESIGN_SYSTEM.md](DESIGN_SYSTEM.md).
+
+## 7. Alcance de evidencia y evolución
+
+Revisión base `32415be` (2026-12-07). El esquema, RLS, configuración de bucket y cron anteriores describen el diseño documentado y consultas del cliente; no se verificaron en el servidor. No está confirmado el borrado físico de objetos. Local-First actual es caché y UI optimista, no una cola offline fiable. Las migraciones y pruebas de autorización comienzan en Fase 1A. El modelo de identidad futura debe preservar perfiles existentes y derivar permisos de la sesión, no de roles locales.

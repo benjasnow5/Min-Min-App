@@ -49,3 +49,7 @@ No busca convertirse en una app de mensajería tradicional, red social ni produc
 1. **Inicio:** `git status -sb` → `git pull --ff-only` → leer `AGENTS.md` y `docs/HANDOFF.md` → `npm ci` (solo si cambió `package-lock.json`).
 2. **Desarrollo:** Trabajar en rama `feature/`, `fix/` o `refactor/` cuando el cambio sea significativo; mantener `main` estable.
 3. **Cierre:** Ejecutar `npm run build` y validaciones → actualizar `docs/HANDOFF.md` → revisar `git diff` y `git status` → versionar y sincronizar con GitHub solo con autorización explícita.
+
+## 5. Continuidad vigente
+
+Fase 0 documental consolidada en `32415be`; segunda computadora pendiente de validación. Fase 1A es el siguiente trabajo, sin cambios productivos. AGENTS define el protocolo, ROADMAP las dependencias, DEVELOPMENT_STATUS los estados y HANDOFF la evidencia de cada sesión. Verificar HEAD real antes de trabajar; preservar identidad visual y datos existentes.

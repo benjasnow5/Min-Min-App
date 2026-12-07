@@ -2,7 +2,8 @@
 
 Registro estructurado de hallazgos de seguridad, errores funcionales, higiene de credenciales y deuda técnica. Cada hallazgo distingue explícitamente entre **confirmado en código local** y **riesgo pendiente de validación en entorno/servidor**.
 
-**Fecha de consolidación:** 2026-12-03  
+**Fecha de consolidación inicial:** 2026-12-03  
+**Revisión complementaria:** 2026-12-07, commit base `32415be`; comparación Git confirma que el código funcional no cambió. Sin nuevas pruebas de ejecución ni inspección de servicios desplegados.  
 **Rama inspeccionada:** `main` (`43e66cc`)  
 **Alcance:** Revisión estática del repositorio local y verificación de compilación. No se realizaron pruebas de penetración, cambios en producción ni pruebas en dispositivos físicos durante esta Fase 0.
 
@@ -117,3 +118,30 @@ Registro estructurado de hallazgos de seguridad, errores funcionales, higiene de
 | Seguridad y privacidad | 3.0 / 10 |
 | Pruebas automatizadas | 2.0 / 10 |
 | **General estimada** | **6.2 / 10 (MVP avanzado pendiente de estabilización)** |
+
+## 5. Hallazgos complementarios vigentes (revisión 2026-12-07)
+
+Los patrones siguientes fueron observados en la revisión estática previa y permanecen vigentes por el diff sin cambios funcionales. Todos están abiertos; efectos en ejecución pendientes de prueba. SEC-01 a SEC-04 y BUG-01 a BUG-07 conservan sus IDs.
+
+| ID | Prioridad | Evidencia en código / acción |
+|---|---|---|
+| SEC-05 | P1 | `home.js`, `widgets-preview.js`: drawingDataUrl interpolado en atributo HTML; `board-editor.js`: borrador interpolado en textarea. Riesgo de inyección si el contenido se manipula. Usar DOM seguro, validar tipo/tamaño, probar payloads inertes y evaluar CSP. |
+| SEC-06 | P1 | `plan-roulette.js/detectCurrentCity`: envía latitud/longitud a BigDataCloud mediante solicitud voluntaria. Informar proveedor/finalidad, minimizar precisión y mantener entrada manual; no rastreo continuo. |
+| SEC-07 | P1 | `supabase.js/fetchCoupleProfiles`: select('*') y precarga antes de identidad. Limitar campos y separar datos privados/tokens, exigir autorización. |
+| BUG-08 | P1 | `subscribeToCoupleRealtime`: solo profiles cambia estado global synced; gestionar los cinco canales y reconciliar al reconectar. |
+| BUG-09 | P1 | `store.js`: estados, tablero, favoritos, vistos y reacciones se actualizan sin recuperación consistente ante fallos; confirmar/reintentar/revertir según operación. |
+| BUG-10 | P1 | `camera.js/pickMediaFromGallery,pickVideoFile`: duración fija 20s, sin medir duración/peso real. Validar cliente y servidor. |
+| BUG-11 | P2 | `camera.js/compressImageBlob`: devuelve resultado aunque exceda 250 KB; mínimo independiente de dimensiones puede alterar proporción. Garantizar límite o error controlado. |
+| BUG-12 | P1 | `push.js`: guarda token local antes de confirmación remota y omite token repetido. Confirmar persistencia y reintentar; asociar a instalación/identidad. |
+
+### Observaciones de arquitectura, IA y plataformas
+
+- ARCH-01: un solo push_token por perfil; evaluar tabla de instalaciones con revocación.
+- ARCH-02: modularización gradual de store y capa Supabase; no reescritura.
+- AI-01/02/03/04: modelo hardcoded, errores de consultas no gestionados, falta de límites y logging de respuestas potencialmente privadas. AI-03 P1; restantes P2. Vincular a SEC-02/04 y BUG-04/05.
+- UX-01/02/03: sanitización del editor (SEC-05), timestamps relativos y feedback de error/pendiente; validar foco, contraste y movimiento reducido.
+- NATIVE-01/02/03: widgets solo DEV; integración iOS APNs/FCM pendiente; Android allowBackup=true requiere revisar exclusiones. No asumir exposición efectiva.
+- BUG-02 ampliado: contador absoluto por remitente, arranque por máximo y Realtime por último valor; decidir semántica compartida/individual y zona horaria antes de RPC. Definir reset de acumulados sin perder incrementos.
+- Higiene: GoogleService-Info.plist es configuración cliente Firebase, no equivale automáticamente a cuenta de servicio privada. Evaluar restricciones y reglas backend antes de decidir retirarlo; no rotar ni borrar historial sin evidencia/autorización.
+
+**Total principal:** 19 incidencias SEC/BUG abiertas (3 P0, 12 P1, 4 P2), más observaciones complementarias no contabilizadas. Las puntuaciones iniciales son históricas; no comparar índices con ponderaciones distintas.
